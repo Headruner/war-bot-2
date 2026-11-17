@@ -37,6 +37,7 @@ from ..demo import seed_demo, seed_demo_notifications, seed_demo_roster
 from ..discord_rules import CHANNEL_PRESETS, KINDS, PRESETS, SPACES, is_webhook, of_source
 from ..esi import EsiClient, EsiError
 from ..evescout import EveScout
+from ..index_job import StructureIndexJob
 from ..logs import LaunchRecorder, peak_rss_mb, rss_mb, setup_logging, trim_memory
 from ..looplag import LoopLagMonitor
 from ..notifications import NotificationService
@@ -89,6 +90,7 @@ class Services:
     started: float
     wars: WarService | None = None
     scout: StructureScout | None = None
+    index_job: StructureIndexJob | None = None  # daily rebuild of data/structure-index.jsonl (child process)
     roster: RosterService | None = None
     notifications: NotificationService | None = None
     alerts: AlertService | None = None
@@ -188,6 +190,8 @@ def build_services(settings: Settings) -> Services:
             log.info("seeded %s demo roster entries", seeded_roster)
     if settings.structures.enabled:
         svc.scout = StructureScout(settings, db, graph, chars, esi)  # type: ignore[arg-type]
+        if settings.structures.index_job_enabled:
+            svc.index_job = StructureIndexJob(settings.structures, settings.data_dir)
     if settings.notifications.enabled:
         svc.notifications = NotificationService(
             settings.notifications, db, graph, chars, esi, demo=settings.demo
@@ -451,6 +455,8 @@ def create_app(settings: Settings, wars_settings: WarsSettings | None = None) ->
             svc.wars.start()
         if svc.scout is not None and not settings.demo:
             svc.scout.start()
+        if svc.index_job is not None and not settings.demo:
+            svc.index_job.start()
         if svc.alerts is not None and not settings.demo:
             svc.alerts.start()
         if svc.notifications is not None and not settings.demo:
@@ -469,6 +475,8 @@ def create_app(settings: Settings, wars_settings: WarsSettings | None = None) ->
                     await svc.notifications.zkb.close()
             if svc.alerts is not None:
                 await svc.alerts.stop()
+            if svc.index_job is not None:
+                await svc.index_job.stop()
             if svc.scout is not None:
                 await svc.scout.stop()
             if svc.wars is not None:
@@ -779,6 +787,7 @@ def create_app(settings: Settings, wars_settings: WarsSettings | None = None) ->
                 "structure_scout": None
                 if svc.scout is None
                 else {"running": svc.scout.state["running"], "cycles": svc.scout.state["cycles"]},
+                "structure_index_job": None if svc.index_job is None else svc.index_job.status(),
                 "notifications": None
                 if svc.notifications is None
                 else {

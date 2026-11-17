@@ -1,4 +1,4 @@
-"""Local structure index: the flat list built by ``scripts/build_structure_index.py``.
+"""Local structure index: the flat list built by ``evedm.structure_index_build`` (``scripts/build_structure_index.py``).
 
 ``data/structure-index.jsonl`` holds one JSON object per line and one line per structure (or NPC station) ID, already
 merged from the EVE Ref scrapes, the Adam4EVE lists and the CCP Static Data Export (newest observation wins).

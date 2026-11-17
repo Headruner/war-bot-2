@@ -51,6 +51,7 @@ ignore = ["S101", "S311", "B008", "S105", "S106", "UP045", "UP007"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "B"]
 "scripts/**" = ["S"]
+"src/evedm/structure_index_build.py" = ["S"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

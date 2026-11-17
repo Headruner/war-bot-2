@@ -79,6 +79,10 @@ structures:                                 # structure scout: player-owned stru
   everef_url: https://data.everef.net/structures/structures-latest.v2.json
   everef_max_mb: 300                        # refuse a larger download
   index_file: ""                            # local flat list (scripts/build_structure_index.py); "" = data/structure-index.jsonl
+  index_job_enabled: ${EVEDM_STRUCTURE_INDEX_JOB:-false}   # rebuild that list once a day inside the container (first run downloads ~700 MB)
+  index_job_hours: ${EVEDM_STRUCTURE_INDEX_JOB_HOURS:-24}  # run when the list is older than this
+  index_job_retry_min: 60                   # retry a failed run after this long
+  index_job_timeout_min: 120                # stop a run that takes longer
   dock_search_enabled: true                 # also find structures a character may dock at (ESI character search), without assets there
   dock_search_hours: 24                     # after its first full pass a character is searched this often (before: every run)
   dock_search_prefix_len: 3                 # ESI matches the START of a name: prefixes of system names, 3 characters or more

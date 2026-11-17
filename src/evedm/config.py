@@ -154,6 +154,11 @@ class StructureScoutSettings:
     everef_max_mb: int = 300  # the download is refused above this size
     # flat list built by scripts/build_structure_index.py; "" = <data dir>/structure-index.jsonl (missing file = unused)
     index_file: str = ""
+    # rebuild that list by itself (download the public datasets, then merge) once a day, in a child process of the app
+    index_job_enabled: bool = False  # the first run downloads about 700 MB: switch on with EVEDM_STRUCTURE_INDEX_JOB=1
+    index_job_hours: float = 24.0  # run when the list is older than this (checked every 10 minutes)
+    index_job_retry_min: float = 60.0  # after a failed run, try again after this long
+    index_job_timeout_min: float = 120.0  # a run that takes longer is stopped
     # structures a character may dock at, found through ESI's character search (scope esi-search.search_structures.v1)
     dock_search_enabled: bool = True
     dock_search_hours: float = 24.0  # after its first complete pass a character is searched this often
@@ -606,6 +611,8 @@ ENV_MAP: dict[str, tuple[str, ...]] = {
     "EVE_OPTIONAL_SCOPES": ("eve", "optional_scopes"),
     "EVEDM_STRUCTURES_ENABLED": ("structures", "enabled"),
     "EVEDM_STRUCTURES_INTERVAL_MIN": ("structures", "interval_min"),
+    "EVEDM_STRUCTURE_INDEX_JOB": ("structures", "index_job_enabled"),
+    "EVEDM_STRUCTURE_INDEX_JOB_HOURS": ("structures", "index_job_hours"),
     "EVEDM_ALERTS_ENABLED": ("alerts", "enabled"),
     "EVEDM_ALERTS_FEED_URL": ("alerts", "feed_url"),
     "EVEDM_ALERTS_WEBSOCKET": ("alerts", "websocket"),

@@ -1,10 +1,8 @@
-"""scripts/build_structure_index.py: crawl, download, merge and write the flat list; evedm.structure_index reads it."""
+"""evedm.structure_index_build (scripts/build_structure_index.py): crawl, download, merge and write the flat list."""
 
 import bz2
-import importlib.util
 import io
 import json
-import sys
 import tarfile
 import threading
 import zipfile
@@ -13,13 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from evedm import structure_index_build as bsi
 from evedm.structure_index import index_path, lookup
-
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "build_structure_index.py"
-spec = importlib.util.spec_from_file_location("build_structure_index", SCRIPT)
-bsi = importlib.util.module_from_spec(spec)
-sys.modules["build_structure_index"] = bsi
-spec.loader.exec_module(bsi)
 
 S1, S2, S3, S4 = 1_035_000_000_001, 1_035_000_000_002, 1_035_000_000_003, 1_035_000_000_004
 JITA, FORGE, KEEPSTAR = 30000142, 10000002, 35834
