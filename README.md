@@ -25,8 +25,8 @@ when you press **Set destination** for an online character.
   nearest first, owners at war marked. **Resolve unknown** reads the structures still missing a name, owner or system
   in the background with the characters that hold assets there (your main last), waiting out ESI's error limit;
   what nobody here may read is filled from public data and marked *Historical details*:
-  EVE Ref, then a local index built by `scripts/build_structure_index.py` (`data/structure-index.jsonl`), then
-  Adam4EVE.
+  EVE Ref, then a local index built by `scripts/build_structure_index.py` (`data/structure-index.jsonl`; the
+  application can rebuild it every day by itself, `EVEDM_STRUCTURE_INDEX_JOB=1`), then Adam4EVE.
 - **Structures named in mails** (members only): the scout opens every in-game mail of every registered character that
   granted `esi-mail.read_mail.v1`; a structure link followed by its owner corporation's link (drag both into a mail)
   adds the structure to the shared list (source *named in mails*, `GET /api/structures?source=assets|dock|mail|all`)
@@ -421,6 +421,7 @@ docker compose stop evedm && cp -a data data-backup-$(date +%F) && docker compos
 | `EVEDM_PUBLIC_URL` | from `EVE_CALLBACK_URL` | address of the site, used in Discord links to the Wars page |
 | `EVE_OPTIONAL_SCOPES` | `esi-universe.read_structures.v1 esi-assets.read_assets.v1 esi-ui.write_waypoint.v1 esi-search.search_structures.v1 esi-mail.read_mail.v1` | extra scopes (structure scout, mail scan, Set destination); `none` = only the ranking scopes |
 | `EVEDM_STRUCTURES_ENABLED` | `1` | `0` switches the structure scout and the Structures page off |
+| `EVEDM_STRUCTURE_INDEX_JOB`, `EVEDM_STRUCTURE_INDEX_JOB_HOURS` | `0`, `24` | `1` rebuilds `data/structure-index.jsonl` inside the container when it is older than the given hours (first run downloads about 700 MB; status in `/api/health`) |
 | `EVEDM_ACCESS_ALLIANCES` | `99010320` | comma-separated alliance IDs whose mains see the Notifications and Structures tabs; empty list = every signed-in main (the 0.8.0 name `EVEDM_NOTIFICATIONS_ALLIANCES` still works) |
 | `EVEDM_NOTIFICATIONS_ENABLED` | `1` | `0` switches the notification poller and the Notifications page off |
 | `EVEDM_ALERTS_ENABLED` | `1` | `0` switches structure alerts and the Alerts page off |

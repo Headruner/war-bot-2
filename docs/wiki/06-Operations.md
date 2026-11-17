@@ -199,9 +199,9 @@ so a player cannot decline this one alone; an operator switches the scan off for
 
 ## Local structure index (names for structures nobody here may read)
 
-`scripts/build_structure_index.py` (Python 3.10+, standard library only) builds `data/structure-index.jsonl`, the flat
+`python -m evedm.structure_index_build` (also `scripts/build_structure_index.py`; Python 3.10+, standard library only) builds `data/structure-index.jsonl`, the flat
 list the Structures page falls back on. Run it on a machine that can reach the dataset hosts; the `data/` folder is
-not in git and not in the Docker image, so copy the result into the volume mounted at `/app/data`.
+not in git and not in the Docker image. **Daily rebuild inside the container:** set `EVEDM_STRUCTURE_INDEX_JOB=1` in `.env` and run `docker compose up -d`; the app then rebuilds the list every 24 h (`EVEDM_STRUCTURE_INDEX_JOB_HOURS`), the first run downloads about 700 MB into `data/structure-sources/`, later runs only the new daily files (about 5 MB a day). Check it at `GET /api/health` (`structure_index_job`) and in the log (`evedm.index_job`). Or build it elsewhere and copy the result into the volume mounted at `/app/data`.
 
 ```
 python scripts/build_structure_index.py              # download everything, then build
