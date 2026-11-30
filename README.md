@@ -86,17 +86,17 @@ when you press **Set destination** for an online character.
   Everything else ESI sends is one tick away in the filters. Tick **Sound** for a short chime when a new notification
   matching your filters arrives while the page is open (tick it again after a reload: browsers only allow sound after
   a click). Needs `esi-characters.read_notifications.v1`.
-- **Unanchoring statistics** (Structures page, **Unanchoring** tab; members only): how often structures were unanchored,
-  by weekday and hour in EVE time. Every notification on the Notifications page has an **Unanchoring statistics**
+- **Unanchoring statistics** (Structures page, **Unanchoring** tab; members only): how often structures were unanchored
+  or had their assets moved to asset safety (`StructureItemsMovedToSafety`), by weekday and hour in EVE time. Every notification on the Notifications page has an **Unanchoring statistics**
   button that opens the tab with that notification's system, region, corporation and alliance already chosen. On the tab
-  pick a **Period** (1 month, 3 months, 1 year, all) and any of **System**, **Region**, **Corporation** and **Alliance**
+  pick a **Period** (1 month, 3 months, 1 year, all), the **Notifications** to count (both types, unanchoring only or asset safety only) and any of **System**, **Region**, **Corporation** and **Alliance**
   (lists of what has been seen); each chosen filter shows its own 7 x 24 grid (Monday to Sunday by hour 00-23, darker =
   more notifications) with day totals on the right and hour totals below. The filters are separate, not combined, and
-  nothing needs saving; only the period is remembered in the browser. The counts come from compact entries (time,
+  nothing needs saving; only the period and the notification choice are remembered in the browser. The counts come from compact entries (time,
   system, structure ID, name and link, owner corporation) that are kept when the notification itself is purged after
   `notifications.retention_days`, so **All** reaches back further than the notification list. The notifications of one
   event count once, however many characters received it. An alliance counts the corporations the war census knows as
-  its members.
+  its members; an asset safety notification names no corporation, so it appears in the system and region grids only.
 - **Page help and phones**: the explanations of each page sit behind the **i** button in the top bar. On a phone
   the ranking opens on a full-width map; the gear button on the map opens the target box, zoom buttons and
   auto-refresh, the route bar sits above the ranked characters, and the page links wrap into two rows that fit one screen.

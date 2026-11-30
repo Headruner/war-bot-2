@@ -144,7 +144,8 @@ entity unanchor_stats {
   structure_name : TEXT
   structure_link : TEXT
   corporation_id : INTEGER
-  (v22, compressed StructureUnanchoring, kept after the purge)
+  notification_type : StructureUnanchoring | StructureItemsMovedToSafety (v23)
+  (v22, compressed notifications, kept after the purge)
 }
 entity notification_zkb {
   * event_key : TEXT <<PK>> (as notification_posts, v19)
