@@ -145,6 +145,7 @@ entity unanchor_stats {
   structure_link : TEXT
   corporation_id : INTEGER
   notification_type : StructureUnanchoring | StructureItemsMovedToSafety (v23)
+  kill_found : 0 | 1 (zKillboard found the kill: not counted, v24)
   (v22, compressed notifications, kept after the purge)
 }
 entity notification_zkb {

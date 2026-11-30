@@ -96,7 +96,7 @@ when you press **Set destination** for an online character.
   system, structure ID, name and link, owner corporation) that are kept when the notification itself is purged after
   `notifications.retention_days`, so **All** reaches back further than the notification list. The notifications of one
   event count once, however many characters received it. An alliance counts the corporations the war census knows as
-  its members; an asset safety notification names no corporation, so it appears in the system and region grids only.
+  its members; an asset safety notification names no corporation, so it appears in the system and region grids only. An asset safety notification whose zKillboard check found the structure's kill is not counted: that structure was destroyed, not unanchored.
 - **Page help and phones**: the explanations of each page sit behind the **i** button in the top bar. On a phone
   the ranking opens on a full-width map; the gear button on the map opens the target box, zoom buttons and
   auto-refresh, the route bar sits above the ranked characters, and the page links wrap into two rows that fit one screen.
