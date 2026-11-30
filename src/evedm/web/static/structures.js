@@ -350,11 +350,10 @@ function uaGrid(scope) {
   const head = el("tr");
   head.append(el("th"));
   for (let h = 0; h < 24; h++) head.append(el("th", "num", String(h).padStart(2, "0")));
-  head.append(el("th", "num", "Day"));
+  head.append(el("th"));
   const thead = el("thead");
   thead.append(head);
   const body = el("tbody");
-  const hours = new Array(24).fill(0);
   scope.grid.forEach((line, d) => {
     const tr = el("tr");
     tr.append(el("th", null, UA_DAYS[d]));
@@ -362,17 +361,11 @@ function uaGrid(scope) {
       const td = el("td", "num", n ? String(n) : "");
       td.style.background = n ? `color-mix(in srgb, var(--accent) ${Math.round(15 + 85 * n / scope.max)}%, transparent)` : "";
       td.title = `${UA_DAYS[d]} ${String(h).padStart(2, "0")}:00 EVE time: ${n}`;
-      hours[h] += n;
       tr.append(td);
     });
     tr.append(el("td", "num total", String(line.reduce((a, b) => a + b, 0))));
     body.append(tr);
   });
-  const foot = el("tr");
-  foot.append(el("th", null, "Hour"));
-  hours.forEach((n) => foot.append(el("td", "num total", n ? String(n) : "")));
-  foot.append(el("td", "num total", String(scope.total)));
-  body.append(foot);
   table.append(thead, body);
   box.append(table);
   return box;
