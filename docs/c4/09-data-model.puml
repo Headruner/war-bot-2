@@ -135,6 +135,17 @@ entity notification_posts {
   characters : TEXT (JSON names)
   created_at : REAL
 }
+entity unanchor_stats {
+  * entry_key : TEXT <<PK>> (s:structure | n:system:name | c:system:corp | x:system)
+  * event_ts : REAL <<PK>> (the notification's time)
+  --
+  solar_system_id : INTEGER
+  structure_id : INTEGER
+  structure_name : TEXT
+  structure_link : TEXT
+  corporation_id : INTEGER
+  (v22, compressed StructureUnanchoring, kept after the purge)
+}
 entity notification_zkb {
   * event_key : TEXT <<PK>> (as notification_posts, v19)
   --
@@ -286,6 +297,7 @@ characters ||--o{ character_notifications
 characters ||--o| notification_characters
 characters ||--o{ notification_reads
 notification_posts ||--o| notification_zkb : same event_key
+character_notifications ..> unanchor_stats : archived before the purge
 structure_alerts ||--o{ alert_posts
 characters ||--o| scout_characters
 characters ||--o| scout_mail
