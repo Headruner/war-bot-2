@@ -91,7 +91,7 @@ when you press **Set destination** for an online character.
   button that opens the tab with that notification's system, region, corporation and alliance already chosen. On the tab
   pick a **Period** (1 month, 3 months, 1 year, all), the **Notifications** to count (both types, unanchoring only or asset safety only) and any of **System**, **Region**, **Corporation** and **Alliance**
   (lists of what has been seen); each chosen filter shows its own 7 x 24 grid (Monday to Sunday by hour 00-23, darker =
-  more notifications) with day totals on the right and hour totals below. The filters are separate, not combined, and
+  more notifications) with each day's total on the right. The filters are separate, not combined, and
   nothing needs saving; only the period and the notification choice are remembered in the browser. The counts come from compact entries (time,
   system, structure ID, name and link, owner corporation) that are kept when the notification itself is purged after
   `notifications.retention_days`, so **All** reaches back further than the notification list. The notifications of one
