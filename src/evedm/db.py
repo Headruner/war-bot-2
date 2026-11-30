@@ -13,9 +13,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 23  # v14: structure_refusals; v15: scout filter_v; v16: dock search; v17: search term and passes
+SCHEMA_VERSION = 24  # v14: structure_refusals; v15: scout filter_v; v16: dock search; v17: search term and passes
 # v18: notification_reads; v19: notification_zkb; v20: structure_mail_finds, mail_reads, scout_mail; v21: alert_posts
-# v22: unanchor_stats; v23: its notification_type
+# v22: unanchor_stats; v23: its notification_type; v24: its kill_found
 READS_RETENTION_DAYS = 7  # notification_reads rows are kept this long (the hourly purge)
 log = logging.getLogger("evedm.db")
 
@@ -277,6 +277,7 @@ CREATE TABLE IF NOT EXISTS unanchor_stats (
     structure_link  TEXT,                       -- the in-game link of the structure, when the body has one
     corporation_id  INTEGER,
     notification_type TEXT NOT NULL DEFAULT 'StructureUnanchoring',  -- or StructureItemsMovedToSafety (v23)
+    kill_found      INTEGER NOT NULL DEFAULT 0,   -- zKillboard found the structure's kill: it was destroyed (v24)
     PRIMARY KEY (entry_key, event_ts)
 );
 CREATE INDEX IF NOT EXISTS unanchor_by_time ON unanchor_stats(event_ts);
@@ -581,6 +582,7 @@ class Database:
                 self._add_columns(  # v22 -> v23
                     "unanchor_stats", {"notification_type": "TEXT NOT NULL DEFAULT 'StructureUnanchoring'"}
                 )
+                self._add_columns("unanchor_stats", {"kill_found": "INTEGER NOT NULL DEFAULT 0"})  # v23 -> v24
                 self._add_columns(
                     "scout_dock_search",
                     {"passes": "INTEGER NOT NULL DEFAULT 0", "pass_started_at": "REAL"},
@@ -901,6 +903,11 @@ class Database:
                     ),
                 )
                 new += cur.rowcount or 0
+                if r.get("kill_found"):  # a kill found later is set on an entry that exists already
+                    c.execute(
+                        "UPDATE unanchor_stats SET kill_found=1 WHERE entry_key=? AND event_ts=?",
+                        (r["entry_key"], r["event_ts"]),
+                    )
         return new
 
     def unanchor_entries(self, since: float | None) -> list[sqlite3.Row]:

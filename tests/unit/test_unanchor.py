@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from common import JITA, PERIMETER
 from evedm import unanchor
 from evedm.config import Settings
+from evedm.notifications import NotificationService
 from evedm.wars.config import WarsSettings
 from evedm.web.app import create_app
 
@@ -54,7 +55,7 @@ def test_a_notification_is_compressed_to_the_few_fields(db):
     assert row["event_ts"] == datetime(2026, 11, 2, 17, 7, tzinfo=UTC).timestamp()
     assert set(row.keys()) == {
         "entry_key", "event_ts", "solar_system_id", "structure_id", "structure_name", "structure_link",
-        "corporation_id", "notification_type",
+        "corporation_id", "notification_type", "kill_found",
     }  # fmt: skip
     assert row["notification_type"] == "StructureUnanchoring"
 
@@ -194,7 +195,7 @@ def test_an_old_database_gets_the_statistics_table_in_place(tmp_path):
     d.execute("PRAGMA user_version=22")
     d.close()
     d = Database(tmp_path / "old.db", "wal")
-    assert SCHEMA_VERSION == 23
+    assert SCHEMA_VERSION == 24
     assert d.unanchor_entries(None)[0]["notification_type"] == "StructureUnanchoring"  # what v22 kept
     d.close()
 
@@ -251,3 +252,36 @@ def test_the_api_takes_the_notification_types(tmp_path):
         assert c.get(url + "&types=safety").json()["scopes"][0]["total"] == 1
         assert c.get(url + "&types=unanchoring").json()["types"] == "unanchoring"
         assert c.get(url + "&types=bogus").status_code == 400
+
+
+def zkb(db, row: dict, status: str) -> None:  # noqa: ANN001
+    db.create_zkb_check(
+        event_key=NotificationService.event_key(row),
+        notification_type=row["type"],
+        solar_system_id=row["solar_system_id"],
+        received_at=time.time(),
+        status=status,
+    )
+
+
+def test_asset_safety_with_a_kill_found_is_not_counted(db, graph):
+    killed, quiet = safety(1, when(2, 17), sid=11), safety(2, when(3, 5), sid=22)
+    db.save_notifications([note(3, when(4, 9), sid=33), killed, quiet])
+    zkb(db, killed, "found")
+    zkb(db, quiet, "not_found")
+    unanchor.archive(db)
+    out = unanchor.stats(db, graph, "all", {"system": JITA})["scopes"][0]
+    assert out["total"] == 2 and out["structures"] == 2  # the unanchoring and the asset safety without a kill
+    assert [f["count"] for f in unanchor.facets(db, graph)["systems"]] == [2]
+    assert sum(r["kill_found"] for r in stored(db)) == 1  # kept, only not counted
+
+
+def test_a_kill_found_after_the_entry_was_stored_removes_it(db, graph):
+    pending = safety(1, when(2, 17), sid=11)
+    db.save_notifications([pending])
+    zkb(db, pending, "pending")
+    unanchor.archive(db)
+    assert unanchor.stats(db, graph, "all", {"system": JITA})["scopes"][0]["total"] == 1
+    db.update_zkb_check(NotificationService.event_key(pending), status="found")
+    assert unanchor.archive(db) == 0  # no new entry, the flag is set on the existing one
+    assert unanchor.stats(db, graph, "all", {"system": JITA})["scopes"][0]["total"] == 0

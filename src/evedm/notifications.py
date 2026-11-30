@@ -858,6 +858,12 @@ class NotificationService:
         else:
             fields["next_check_at"] = min(now + z.interval_s, c["deadline_at"])
         self.db.update_zkb_check(key, **fields)
+        if fields.get("status") == "found":  # a destroyed structure was not unanchored: the statistics drop it
+            from .unanchor import archive
+
+            found = self.db.notification_row(c["character_id"], c["notification_id"])
+            if found is not None:
+                archive(self.db, [found])
         self._bump()  # the page shows the progress
         if "status" in fields:
             await self._zkb_closed(key)

@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .db import Database
-from .notifications import _SYSTEM_KEYS, _f, _first, parse_body, structure_name_of, structure_of
+from .notifications import _SYSTEM_KEYS, NotificationService, _f, _first, parse_body, structure_name_of, structure_of
 from .universe import GateGraph
 
 TYPE = "StructureUnanchoring"
@@ -97,7 +97,15 @@ def archive(db: Database, rows: list[Any] | None = None) -> int:
     if not rows:
         return 0
     names = db.structure_names([r["structure_id"] for r in rows if _f(r, "structure_id")])
-    return db.save_unanchor_entries([compress(r, names) for r in rows])
+    keys = {id(r): NotificationService.event_key(r) for r in rows if r["type"] == SAFETY}
+    checks = db.zkb_checks(list(keys.values())) if keys else {}
+    entries = []
+    for r in rows:
+        entry = compress(r, names)
+        check = checks.get(keys.get(id(r), ""))
+        entry["kill_found"] = int(check is not None and check["status"] == "found")
+        entries.append(entry)
+    return db.save_unanchor_entries(entries)
 
 
 def _scope_rows(
@@ -132,6 +140,12 @@ def alliance_corps_of(db: Database) -> dict[int, set[int]]:
     return {int(a): {int(c) for c in json.loads(corps)} for a, corps in rows}
 
 
+def live_entries(db: Database, since: float | None) -> list[Any]:
+    """The entries to count: those whose structure zKillboard did not show destroyed. An asset safety
+    notification whose kill was found is a destruction, not an unanchoring."""
+    return [r for r in db.unanchor_entries(since) if not r["kill_found"]]
+
+
 def stats(
     db: Database,
     graph: GateGraph,
@@ -147,7 +161,7 @@ def stats(
     now = time.time() if now is None else now
     rows = [
         r
-        for r in db.unanchor_entries(None if days is None else now - days * 86400)
+        for r in live_entries(db, None if days is None else now - days * 86400)
         if r["notification_type"] in KINDS[kind]
     ]
     alliances = alliance_corps_of(db) if "alliance" in scopes else {}
@@ -182,7 +196,7 @@ def stats(
 
 def facets(db: Database, graph: GateGraph, names: dict[int, str] | None = None) -> dict[str, list[dict[str, Any]]]:
     """What the four filters can be set to: the places and owners that have at least one stored entry."""
-    rows = db.unanchor_entries(None)
+    rows = live_entries(db, None)
     systems: dict[int, int] = {}
     regions: dict[int, int] = {}
     corps: dict[int, int] = {}
