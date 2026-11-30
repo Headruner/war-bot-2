@@ -131,6 +131,18 @@ function routeBadge(route) {
   return badge;
 }
 
+/* The button that opens the unanchoring statistics of this notification's system, region, corporation and alliance. */
+function statsLink(scope) {
+  const ids = { system: scope && scope.system_id, region: scope && scope.region_id,
+    corporation: scope && scope.corporation_id, alliance: scope && scope.alliance_id };
+  const given = Object.entries(ids).filter(([, v]) => v);
+  if (!given.length) return null;
+  const a = el("a", "btn ntf-stats", "Unanchoring statistics");
+  a.href = `/structures?${new URLSearchParams({ tab: "unanchor", ...Object.fromEntries(given) })}`;
+  a.title = "Unanchoring notifications per weekday and hour for this system, region, corporation and alliance";
+  return a;
+}
+
 function card(n) {
   const li = el("li", `card ntf ${n.group}`);
   const head = el("div", "ntf-head");
@@ -177,6 +189,8 @@ function card(n) {
     li.append(z);
   }
   li.append(el("div", "small when", eveTime(n.timestamp)));
+  const stats = statsLink(n.scope);
+  if (stats) li.append(stats);
 
   const box = el("div", "closest");
   if (!n.system) {

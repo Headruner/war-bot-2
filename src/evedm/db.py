@@ -13,8 +13,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 21  # v14: structure_refusals; v15: scout filter_v; v16: dock search; v17: search term and passes
+SCHEMA_VERSION = 22  # v14: structure_refusals; v15: scout filter_v; v16: dock search; v17: search term and passes
 # v18: notification_reads; v19: notification_zkb; v20: structure_mail_finds, mail_reads, scout_mail; v21: alert_posts
+# v22: unanchor_stats
 READS_RETENTION_DAYS = 7  # notification_reads rows are kept this long (the hourly purge)
 log = logging.getLogger("evedm.db")
 
@@ -266,6 +267,18 @@ CREATE TABLE IF NOT EXISTS notification_posts (
 CREATE INDEX IF NOT EXISTS notifications_by_time ON character_notifications(timestamp);
 CREATE INDEX IF NOT EXISTS notifications_by_type ON character_notifications(type);
 CREATE INDEX IF NOT EXISTS notifications_by_created ON character_notifications(created_at);
+-- StructureUnanchoring notifications compressed to what the statistics need; kept after the notification is purged
+CREATE TABLE IF NOT EXISTS unanchor_stats (
+    entry_key       TEXT NOT NULL,              -- s:<structure id> | n:<system>:<name> | c:<system>:<corp> | x:<system>
+    event_ts        REAL NOT NULL,              -- the notification's own time (epoch seconds)
+    solar_system_id INTEGER,
+    structure_id    INTEGER,
+    structure_name  TEXT,
+    structure_link  TEXT,                       -- the in-game link of the structure, when the body has one
+    corporation_id  INTEGER,
+    PRIMARY KEY (entry_key, event_ts)
+);
+CREATE INDEX IF NOT EXISTS unanchor_by_time ON unanchor_stats(event_ts);
 -- one row per character the notification poller reads (ESI caches notifications 600 s per character)
 CREATE TABLE IF NOT EXISTS notification_characters (
     character_id  INTEGER PRIMARY KEY,
@@ -864,7 +877,37 @@ class Database:
         )
         return {r[0]: r[1] for r in rows}
 
+    def save_unanchor_entries(self, rows: list[dict[str, Any]]) -> int:
+        """Store compressed unanchoring entries that are not stored yet; returns how many were new."""
+        new = 0
+        with self.tx() as c:
+            for r in rows:
+                cur = c.execute(
+                    "INSERT OR IGNORE INTO unanchor_stats(entry_key,event_ts,solar_system_id,structure_id,"
+                    "structure_name,structure_link,corporation_id) VALUES(?,?,?,?,?,?,?)",
+                    (
+                        r["entry_key"],
+                        r["event_ts"],
+                        r.get("solar_system_id"),
+                        r.get("structure_id"),
+                        r.get("structure_name"),
+                        r.get("structure_link"),
+                        r.get("corporation_id"),
+                    ),
+                )
+                new += cur.rowcount or 0
+        return new
+
+    def unanchor_entries(self, since: float | None) -> list[sqlite3.Row]:
+        """Compressed unanchoring entries, newest first; ``since`` (epoch seconds) limits the period, None = all."""
+        if since is None:
+            return self.query("SELECT * FROM unanchor_stats ORDER BY event_ts DESC")
+        return self.query("SELECT * FROM unanchor_stats WHERE event_ts>=? ORDER BY event_ts DESC", (since,))
+
     def purge_notifications(self, days: float) -> int:
+        from .unanchor import archive  # rotation: an unanchoring is compressed into unanchor_stats, never just lost
+
+        archive(self)
         cutoff = time.time() - days * 86400
         self.execute("DELETE FROM notification_posts WHERE created_at < ?", (cutoff,))
         self.execute(

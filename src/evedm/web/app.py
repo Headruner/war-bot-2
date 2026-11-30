@@ -24,7 +24,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .. import __version__
+from .. import __version__, unanchor
 from ..access import AllianceGate
 from ..alerts import AlertService, seed_demo_alerts
 from ..ansiblex import AnsiblexService, seed_demo_gates
@@ -996,6 +996,40 @@ def create_app(settings: Settings, wars_settings: WarsSettings | None = None) ->
                 "state": {**ns.state, "lag": ns.lag_brief()},
             }
         )
+
+    # ------------------------------------------------------------------ API: unanchoring statistics (UC-13)
+    def entity_names(svc: Services, ids: list[int]) -> dict[int, str]:
+        census = svc.wars.census if svc.wars is not None else None
+        return census.names(ids) if census is not None else {}
+
+    @app.get("/api/unanchor/facets")
+    async def unanchor_facets(request: Request) -> JSONResponse:
+        """What the filters of the unanchoring statistics can be set to (database only)."""
+        svc = svc_of(request)
+        await notifications_of(request, owner(request))
+        corps = {r["corporation_id"] for r in svc.db.unanchor_entries(None) if r["corporation_id"]}
+        names = entity_names(svc, sorted(corps | set(unanchor.alliance_corps_of(svc.db))))
+        return JSONResponse(unanchor.facets(svc.db, svc.graph, names))
+
+    @app.get("/api/unanchor/stats")
+    async def unanchor_stats(
+        request: Request,
+        period: str = "3m",
+        system: int | None = None,
+        region: int | None = None,
+        corporation: int | None = None,
+        alliance: int | None = None,
+    ) -> JSONResponse:
+        """Unanchoring notifications per weekday and hour (EVE time) for each given scope over the period (1m, 3m, 1y,
+        all). The scopes are separate answers, not one combined filter."""
+        svc = svc_of(request)
+        await notifications_of(request, owner(request))
+        if period not in unanchor.PERIODS:
+            raise HTTPException(status_code=400, detail="period must be 1m, 3m, 1y or all")
+        given = {"system": system, "region": region, "corporation": corporation, "alliance": alliance}
+        scopes = {k: v for k, v in given.items() if v}
+        names = entity_names(svc, [v for k, v in scopes.items() if k in ("corporation", "alliance")])
+        return JSONResponse(unanchor.stats(svc.db, svc.graph, period, scopes, names))
 
     # ------------------------------------------------------------------ API: static roster (UC-12)
     def roster_of(request: Request) -> RosterService:

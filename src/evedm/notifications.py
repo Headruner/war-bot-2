@@ -342,6 +342,8 @@ class NotificationService:
         self._expires: dict[int, float | None] = {}  # character_id -> when ESI's cached copy of the list expires
         self._known: dict[int, set[int]] = {}  # character_id -> notification IDs already stored
         self._purged_at = 0.0
+        self._corps: dict[tuple[int, int], int | None] = {}  # (character, notification) -> owner corporation
+        self._alliances: tuple[float, dict[int, int]] = (0.0, {})  # when read, corporation -> alliance
         self._real_lifetime: dict[int, bool] = {}  # did ESI's answer carry a usable Expires?
         self._short_rearms: dict[int, int] = {}
         self._meta: dict[int, Any] = {}  # character_id -> ResponseMeta of the read in progress
@@ -483,6 +485,10 @@ class NotificationService:
         new = self.db.save_notifications(rows) if rows else 0
         if new:
             self._start_zkb_checks(rows)
+            if any(r["type"] == "StructureUnanchoring" for r in rows):
+                from .unanchor import archive  # imported here: unanchor reads the parsers of this module
+
+                archive(self.db, rows)
         known.update(r["notification_id"] for r in rows)
         self._max_delay[character_id] = max((self._age_s(r["timestamp"]) for r in rows), default=None)
         self.state["read"] += len(items or [])
@@ -1235,6 +1241,40 @@ class NotificationService:
             self._body_types[key] = structure_of(row["type"], parse_body(body))[1] if body else None
         return self._body_types[key]
 
+    def _corporation_of(self, row: Any) -> int | None:
+        """The owner corporation named in the stored body (the unanchoring statistics scope), cached."""
+        key = (row["character_id"], row["notification_id"])
+        if key not in self._corps:
+            if len(self._corps) > 5000:
+                self._corps.clear()
+            from .unanchor import corporation_of
+
+            body = _f(row, "body")
+            self._corps[key] = corporation_of(parse_body(body)) if body else None
+        return self._corps[key]
+
+    def alliance_of(self, corporation_id: int | None) -> int | None:
+        """The alliance a corporation belongs to, from the member lists the war census keeps (database only)."""
+        if not corporation_id:
+            return None
+        read_at, by_corp = self._alliances
+        if time.time() - read_at > 600:
+            from .unanchor import alliance_corps_of
+
+            by_corp = {c: a for a, corps in alliance_corps_of(self.db).items() for c in corps}
+            self._alliances = (time.time(), by_corp)
+        return by_corp.get(corporation_id)
+
+    def scope_of(self, row: Any, idx: int | None) -> dict[str, int | None]:
+        """What the unanchoring statistics can be asked about for this notification."""
+        corp = self._corporation_of(row)
+        return {
+            "system_id": row["solar_system_id"] or None,
+            "region_id": int(self.g.region_of[idx]) if idx is not None else None,
+            "corporation_id": corp,
+            "alliance_id": self.alliance_of(corp),
+        }
+
     def view_context(self, rows: list[Any]) -> dict[str, Any]:
         """What the views of ``rows`` need beyond the rows: the structure type of each (body, then the scout's
         structure, then the public structure history), the type names the app already knows and the state of the
@@ -1312,6 +1352,7 @@ class NotificationService:
             "show_structure_type": bool(row["structure_id"] or type_id),
             "structure_name": ctx.get("structures", {}).get(row["structure_id"]) if row["structure_id"] else None,
             "zkb": self._zkb_view(row, ctx, system, type_name or ""),
+            "scope": self.scope_of(row, idx),
         }
 
     def recent(

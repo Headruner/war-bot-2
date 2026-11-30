@@ -323,9 +323,110 @@ owners.set(stored.filter((c) => c.kind === "corporation" || c.kind === "alliance
 ["#q-state", "#q-sort"].forEach((id) => $(id).addEventListener("change", () => search()));
 $("#q-more").addEventListener("click", () => search(true));
 
+// Unanchoring tab: unanchoring notifications per weekday and hour (EVE time), one grid per chosen scope.
+const UA_SCOPES = ["system", "region", "corporation", "alliance"];
+const UA_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const uaSel = (kind) => $(`#ua-${kind}`);
+let uaFacets = null;
+let uaSeq = 0;
+
+function uaFill(kind, items, keep) {
+  const sel = uaSel(kind);
+  sel.innerHTML = "";
+  sel.append(new Option("any", ""));
+  items.forEach((i) => sel.append(new Option(`${i.name} (${i.count})`, String(i.id))));
+  if (keep && ![...sel.options].some((o) => o.value === keep)) sel.append(new Option(`ID ${keep}`, keep));
+  sel.value = keep || "";
+}
+
+function uaGrid(scope) {
+  const box = el("div", "card ua-scope");
+  const label = { system: "System", region: "Region", corporation: "Corporation", alliance: "Alliance" }[scope.kind];
+  box.append(el("h3", null, `${label}: ${scope.name}`));
+  let note = `${scope.total} unanchoring${scope.total === 1 ? "" : "s"} · ${scope.structures} structure entr${scope.structures === 1 ? "y" : "ies"}`;
+  if (scope.kind === "alliance" && !scope.known_corporations) note += " · member corporations of this alliance are not known yet";
+  box.append(el("div", "small", note));
+  const table = el("table", "ua-grid");
+  const head = el("tr");
+  head.append(el("th"));
+  for (let h = 0; h < 24; h++) head.append(el("th", "num", String(h).padStart(2, "0")));
+  head.append(el("th", "num", "Day"));
+  const thead = el("thead");
+  thead.append(head);
+  const body = el("tbody");
+  const hours = new Array(24).fill(0);
+  scope.grid.forEach((line, d) => {
+    const tr = el("tr");
+    tr.append(el("th", null, UA_DAYS[d]));
+    line.forEach((n, h) => {
+      const td = el("td", "num", n ? String(n) : "");
+      td.style.background = n ? `color-mix(in srgb, var(--accent) ${Math.round(15 + 85 * n / scope.max)}%, transparent)` : "";
+      td.title = `${UA_DAYS[d]} ${String(h).padStart(2, "0")}:00 EVE time: ${n}`;
+      hours[h] += n;
+      tr.append(td);
+    });
+    tr.append(el("td", "num total", String(line.reduce((a, b) => a + b, 0))));
+    body.append(tr);
+  });
+  const foot = el("tr");
+  foot.append(el("th", null, "Hour"));
+  hours.forEach((n) => foot.append(el("td", "num total", n ? String(n) : "")));
+  foot.append(el("td", "num total", String(scope.total)));
+  body.append(foot);
+  table.append(thead, body);
+  box.append(table);
+  return box;
+}
+
+async function loadUnanchor() {
+  const mine = ++uaSeq;
+  const chosen = {};
+  UA_SCOPES.forEach((k) => { if (uaSel(k).value) chosen[k] = uaSel(k).value; });
+  Prefs.set("structures", { ua_period: $("#ua-period").value });
+  const qs = new URLSearchParams({ period: $("#ua-period").value, ...chosen });
+  $("#ua-info").textContent = "Loading…";
+  try {
+    const data = await api(`/api/unanchor/stats?${qs}`);
+    if (mine !== uaSeq) return;
+    const grids = $("#ua-grids");
+    grids.innerHTML = "";
+    data.scopes.forEach((sc) => {
+      const opt = [...uaSel(sc.kind).options].find((o) => o.value === String(sc.id));
+      if (opt && opt.text.startsWith("ID ")) opt.text = sc.name;
+      grids.append(uaGrid(sc));
+    });
+    $("#ua-info").textContent = data.scopes.length
+      ? "Notifications per weekday and hour, EVE time (UTC). Each filter is its own grid."
+      : "Choose a system, region, corporation or alliance.";
+  } catch (err) {
+    if (mine === uaSeq) $("#ua-info").textContent = `Error: ${err.message}`;
+  }
+}
+
+async function openUnanchor() {
+  const url = new URLSearchParams(location.search);
+  const keep = {};
+  UA_SCOPES.forEach((k) => { keep[k] = (url.get(k) || "").replace(/\D/g, "") || uaSel(k).value; });
+  if (["1m", "3m", "1y", "all"].includes(url.get("period"))) $("#ua-period").value = url.get("period");
+  else if (["1m", "3m", "1y", "all"].includes(prefs.ua_period)) $("#ua-period").value = prefs.ua_period;
+  try {
+    uaFacets = await api("/api/unanchor/facets");
+  } catch (err) {
+    $("#ua-info").textContent = `Error: ${err.message}`;
+    return;
+  }
+  uaFill("system", uaFacets.systems, keep.system);
+  uaFill("region", uaFacets.regions, keep.region);
+  uaFill("corporation", uaFacets.corporations, keep.corporation);
+  uaFill("alliance", uaFacets.alliances, keep.alliance);
+  loadUnanchor();
+}
+["#ua-period", ...UA_SCOPES.map((k) => `#ua-${k}`)].forEach((id) => $(id).addEventListener("change", loadUnanchor));
+$("#ua-reload").addEventListener("click", () => openUnanchor());
+
 const tabLoaded = new Set();
 function showTab(name, save = true) {
-  if (name !== "search" && name !== "unclaimed") name = "list";
+  if (name !== "search" && name !== "unclaimed" && name !== "unanchor") name = "list";
   document.querySelectorAll(".tab").forEach((b) => {
     const on = b.dataset.tab === name;
     b.classList.toggle("active", on);
@@ -335,8 +436,9 @@ function showTab(name, save = true) {
   if (save) Prefs.set("structures", { tab: name });
   if (name === "search" && !tabLoaded.has(name)) { tabLoaded.add(name); search(); }
   if (name === "unclaimed" && !tabLoaded.has(name)) { tabLoaded.add(name); loadUnclaimed(); }
+  if (name === "unanchor" && !tabLoaded.has(name)) { tabLoaded.add(name); openUnanchor(); }
 }
 document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
-showTab(prefs.tab, false);
+showTab(new URLSearchParams(location.search).get("tab") === "unanchor" ? "unanchor" : prefs.tab, false);
 load();
 poll();  // a job that is already running (page reloaded, or started by another member) is shown at once

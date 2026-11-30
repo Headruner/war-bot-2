@@ -14,6 +14,10 @@
     ones a character may dock at, ones named in an in-game mail and ones that a public dataset (EVE Ref, the local index,
     Adam4EVE) lists. Each row says which of the three knows it.</p>
 <p class="small">The <b>Search</b> tab finds citadels, known and unknown, by system or region and by corporation or alliance.</p>
+<p class="small">The <b>Unanchoring</b> tab counts the unanchoring notifications by weekday and hour (EVE time) for a system, a
+    region, a corporation or an alliance. Each notification on the Notifications page has a button that opens it with its
+    own system, region, corporation and alliance chosen. Old notifications are kept only as a compact entry (time, system,
+    structure ID, name and link, owner corporation), so the counts outlive the notification retention.</p>
 {% endblock %}
 {% block content %}
 <div class="page structures-page">
@@ -22,6 +26,7 @@
     <button class="tab" role="tab" id="tab-btn-list" data-tab="list" aria-controls="tab-list">Shared list</button>
     <button class="tab" role="tab" id="tab-btn-unclaimed" data-tab="unclaimed" aria-controls="tab-unclaimed">Known, no assets</button>
     <button class="tab" role="tab" id="tab-btn-search" data-tab="search" aria-controls="tab-search">Search</button>
+    <button class="tab" role="tab" id="tab-btn-unanchor" data-tab="unanchor" aria-controls="tab-unanchor">Unanchoring</button>
   </div>
   <section id="tab-list" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-list">
   <div class="toolbar filters">
@@ -98,6 +103,20 @@
       <tbody id="q-rows"></tbody>
     </table>
     <button id="q-more" class="btn" type="button" hidden>More</button>
+  </section>
+  <section id="tab-unanchor" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-unanchor" hidden>
+    <div class="toolbar filters">
+      <label class="small">Period
+        <select id="ua-period"><option value="1m">1 month</option><option value="3m" selected>3 months</option>
+          <option value="1y">1 year</option><option value="all">all</option></select></label>
+      <label class="small">System <select id="ua-system"><option value="">any</option></select></label>
+      <label class="small">Region <select id="ua-region"><option value="">any</option></select></label>
+      <label class="small">Corporation <select id="ua-corporation"><option value="">any</option></select></label>
+      <label class="small">Alliance <select id="ua-alliance"><option value="">any</option></select></label>
+      <button id="ua-reload" class="btn" type="button">Refresh</button>
+    </div>
+    <div id="ua-info" class="small" role="status"></div>
+    <div id="ua-grids"></div>
   </section>
 </div>
 {% endblock %}

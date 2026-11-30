@@ -485,3 +485,11 @@ table.grid input[type=text] { background: var(--bg); color: var(--text); border:
 
 .legal { max-width: 760px; line-height: 1.55; }
 .legal h2 { font-size: 17px; margin: 22px 0 6px; }
+
+/* Unanchoring statistics: weekday x hour grid (Structures page) */
+.ua-scope { margin: 12px 0; overflow-x: auto; }
+.ua-grid { border-collapse: collapse; font-size: 12px; }
+.ua-grid th, .ua-grid td { padding: 2px 5px; min-width: 22px; text-align: center; border: 1px solid var(--border, rgba(128,128,128,.25)); }
+.ua-grid th { color: var(--muted); font-weight: 500; }
+.ua-grid td.total { color: var(--muted); font-weight: 600; }
+.ntf-stats { display: inline-block; margin-top: 6px; text-decoration: none; }
