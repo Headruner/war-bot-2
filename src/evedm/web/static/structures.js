@@ -343,7 +343,7 @@ function uaGrid(scope) {
   const box = el("div", "card ua-scope");
   const label = { system: "System", region: "Region", corporation: "Corporation", alliance: "Alliance" }[scope.kind];
   box.append(el("h3", null, `${label}: ${scope.name}`));
-  let note = `${scope.total} unanchoring${scope.total === 1 ? "" : "s"} · ${scope.structures} structure entr${scope.structures === 1 ? "y" : "ies"}`;
+  let note = `${scope.total} notification${scope.total === 1 ? "" : "s"} · ${scope.structures} structure entr${scope.structures === 1 ? "y" : "ies"}`;
   if (scope.kind === "alliance" && !scope.known_corporations) note += " · member corporations of this alliance are not known yet";
   box.append(el("div", "small", note));
   const table = el("table", "ua-grid");
@@ -382,8 +382,8 @@ async function loadUnanchor() {
   const mine = ++uaSeq;
   const chosen = {};
   UA_SCOPES.forEach((k) => { if (uaSel(k).value) chosen[k] = uaSel(k).value; });
-  Prefs.set("structures", { ua_period: $("#ua-period").value });
-  const qs = new URLSearchParams({ period: $("#ua-period").value, ...chosen });
+  Prefs.set("structures", { ua_period: $("#ua-period").value, ua_types: $("#ua-types").value });
+  const qs = new URLSearchParams({ period: $("#ua-period").value, types: $("#ua-types").value, ...chosen });
   $("#ua-info").textContent = "Loading…";
   try {
     const data = await api(`/api/unanchor/stats?${qs}`);
@@ -409,6 +409,7 @@ async function openUnanchor() {
   UA_SCOPES.forEach((k) => { keep[k] = (url.get(k) || "").replace(/\D/g, "") || uaSel(k).value; });
   if (["1m", "3m", "1y", "all"].includes(url.get("period"))) $("#ua-period").value = url.get("period");
   else if (["1m", "3m", "1y", "all"].includes(prefs.ua_period)) $("#ua-period").value = prefs.ua_period;
+  if (["both", "unanchoring", "safety"].includes(prefs.ua_types)) $("#ua-types").value = prefs.ua_types;
   try {
     uaFacets = await api("/api/unanchor/facets");
   } catch (err) {
@@ -421,7 +422,7 @@ async function openUnanchor() {
   uaFill("alliance", uaFacets.alliances, keep.alliance);
   loadUnanchor();
 }
-["#ua-period", ...UA_SCOPES.map((k) => `#ua-${k}`)].forEach((id) => $(id).addEventListener("change", loadUnanchor));
+["#ua-period", "#ua-types", ...UA_SCOPES.map((k) => `#ua-${k}`)].forEach((id) => $(id).addEventListener("change", loadUnanchor));
 $("#ua-reload").addEventListener("click", () => openUnanchor());
 
 const tabLoaded = new Set();

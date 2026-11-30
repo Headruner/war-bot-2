@@ -485,7 +485,7 @@ class NotificationService:
         new = self.db.save_notifications(rows) if rows else 0
         if new:
             self._start_zkb_checks(rows)
-            if any(r["type"] == "StructureUnanchoring" for r in rows):
+            if any(r["type"] in ("StructureUnanchoring", "StructureItemsMovedToSafety") for r in rows):
                 from .unanchor import archive  # imported here: unanchor reads the parsers of this module
 
                 archive(self.db, rows)

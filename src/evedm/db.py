@@ -13,9 +13,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 22  # v14: structure_refusals; v15: scout filter_v; v16: dock search; v17: search term and passes
+SCHEMA_VERSION = 23  # v14: structure_refusals; v15: scout filter_v; v16: dock search; v17: search term and passes
 # v18: notification_reads; v19: notification_zkb; v20: structure_mail_finds, mail_reads, scout_mail; v21: alert_posts
-# v22: unanchor_stats
+# v22: unanchor_stats; v23: its notification_type
 READS_RETENTION_DAYS = 7  # notification_reads rows are kept this long (the hourly purge)
 log = logging.getLogger("evedm.db")
 
@@ -276,6 +276,7 @@ CREATE TABLE IF NOT EXISTS unanchor_stats (
     structure_name  TEXT,
     structure_link  TEXT,                       -- the in-game link of the structure, when the body has one
     corporation_id  INTEGER,
+    notification_type TEXT NOT NULL DEFAULT 'StructureUnanchoring',  -- or StructureItemsMovedToSafety (v23)
     PRIMARY KEY (entry_key, event_ts)
 );
 CREATE INDEX IF NOT EXISTS unanchor_by_time ON unanchor_stats(event_ts);
@@ -577,6 +578,9 @@ class Database:
                 self._add_columns("public_structure_history", {"source": "TEXT"})  # v12 -> v13
                 self._add_columns("scout_characters", {"filter_v": "INTEGER NOT NULL DEFAULT 1"})  # v14 -> v15
                 self._add_columns("structure_access", {"term": "TEXT"})  # v16 -> v17
+                self._add_columns(  # v22 -> v23
+                    "unanchor_stats", {"notification_type": "TEXT NOT NULL DEFAULT 'StructureUnanchoring'"}
+                )
                 self._add_columns(
                     "scout_dock_search",
                     {"passes": "INTEGER NOT NULL DEFAULT 0", "pass_started_at": "REAL"},
@@ -884,7 +888,7 @@ class Database:
             for r in rows:
                 cur = c.execute(
                     "INSERT OR IGNORE INTO unanchor_stats(entry_key,event_ts,solar_system_id,structure_id,"
-                    "structure_name,structure_link,corporation_id) VALUES(?,?,?,?,?,?,?)",
+                    "structure_name,structure_link,corporation_id,notification_type) VALUES(?,?,?,?,?,?,?,?)",
                     (
                         r["entry_key"],
                         r["event_ts"],
@@ -893,6 +897,7 @@ class Database:
                         r.get("structure_name"),
                         r.get("structure_link"),
                         r.get("corporation_id"),
+                        r.get("notification_type", "StructureUnanchoring"),
                     ),
                 )
                 new += cur.rowcount or 0

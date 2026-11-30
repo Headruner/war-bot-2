@@ -53,8 +53,10 @@ def test_a_notification_is_compressed_to_the_few_fields(db):
     assert row["structure_id"] == 1035000000001 and row["corporation_id"] == CORP
     assert row["event_ts"] == datetime(2026, 11, 2, 17, 7, tzinfo=UTC).timestamp()
     assert set(row.keys()) == {
-        "entry_key", "event_ts", "solar_system_id", "structure_id", "structure_name", "structure_link", "corporation_id"
+        "entry_key", "event_ts", "solar_system_id", "structure_id", "structure_name", "structure_link",
+        "corporation_id", "notification_type",
     }  # fmt: skip
+    assert row["notification_type"] == "StructureUnanchoring"
 
 
 def test_the_copies_of_one_event_are_one_entry(db):
@@ -183,10 +185,17 @@ def test_an_old_database_gets_the_statistics_table_in_place(tmp_path):
 
     d = Database(tmp_path / "old.db", "wal")
     d.execute("DROP TABLE unanchor_stats")
-    d.execute("PRAGMA user_version=21")
+    d.execute(  # the v22 shape: no notification type
+        "CREATE TABLE unanchor_stats (entry_key TEXT NOT NULL, event_ts REAL NOT NULL, solar_system_id INTEGER, "
+        "structure_id INTEGER, structure_name TEXT, structure_link TEXT, corporation_id INTEGER, "
+        "PRIMARY KEY (entry_key, event_ts))"
+    )
+    d.execute("INSERT INTO unanchor_stats VALUES('s:1', 5, 1, 1, NULL, NULL, NULL)")
+    d.execute("PRAGMA user_version=22")
     d.close()
     d = Database(tmp_path / "old.db", "wal")
-    assert d.unanchor_entries(None) == [] and SCHEMA_VERSION == 22
+    assert SCHEMA_VERSION == 23
+    assert d.unanchor_entries(None)[0]["notification_type"] == "StructureUnanchoring"  # what v22 kept
     d.close()
 
 
@@ -195,3 +204,50 @@ def test_a_broken_body_still_makes_an_entry_by_its_system(db, bad):
     db.save_notifications([note(1, when(2, 17), sid=None, body=bad)])
     assert unanchor.archive(db) == 1
     assert stored(db)[0]["entry_key"] == f"x:{JITA}"
+
+
+SAFETY = (
+    "assetSafetyDurationFull: 17280000000000\nisCorpOwned: false\nnewStationID: 60001039\nsolarsystemID: {system}\n"
+    'structureID: &id001 {sid}\nstructureLink: <a href="showinfo:35833//{sid}">C6CG-W - Euphoria HQ</a>\n'
+    "structureShowInfoData:\n- showinfo\n- 35833\n- *id001\nstructureTypeID: 35833\n"
+)
+
+
+def safety(nid: int, ts: str, *, sid: int = 1035000000001, cid: int = A) -> dict:
+    return {
+        **note(nid, ts, cid=cid, sid=sid, body=SAFETY.format(system=JITA, sid=sid)),
+        "type": "StructureItemsMovedToSafety",
+    }
+
+
+def test_asset_safety_notifications_count_too_and_can_be_told_apart(db, graph):
+    db.save_notifications([note(1, when(2, 17)), safety(2, when(2, 17)), safety(3, when(3, 5), sid=77)])
+    assert unanchor.archive(db) == 3  # the same structure at the same minute: one entry per type
+    keys = {r["entry_key"]: r for r in stored(db)}
+    assert set(keys) == {"s:1035000000001", "safety:s:1035000000001", "safety:s:77"}
+    assert keys["safety:s:77"]["structure_name"] == "C6CG-W - Euphoria HQ"
+    assert keys["safety:s:77"]["corporation_id"] is None  # the body names no corporation
+
+    def total(types: str) -> int:
+        return unanchor.stats(db, graph, "all", {"system": JITA}, kind=types)["scopes"][0]["total"]
+
+    assert [total(t) for t in ("both", "unanchoring", "safety")] == [3, 1, 2]
+
+
+def test_the_purge_keeps_asset_safety_too(db):
+    db.save_notifications([safety(1, when(2, 17))])
+    db.execute("UPDATE character_notifications SET created_at=?", (time.time() - 90 * 86400,))
+    db.purge_notifications(30)
+    assert [r["notification_type"] for r in stored(db)] == ["StructureItemsMovedToSafety"]
+
+
+def test_the_api_takes_the_notification_types(tmp_path):
+    with TestClient(create_app(web_settings(tmp_path), WarsSettings(enabled=False))) as c:
+        db = c.app.state.svc.db
+        db.save_notifications([note(1, when(2, 17)), safety(2, when(3, 5), sid=77)])
+        unanchor.archive(db)
+        url = f"/api/unanchor/stats?period=all&system={JITA}"
+        assert c.get(url).json()["scopes"][0]["total"] == 2
+        assert c.get(url + "&types=safety").json()["scopes"][0]["total"] == 1
+        assert c.get(url + "&types=unanchoring").json()["types"] == "unanchoring"
+        assert c.get(url + "&types=bogus").status_code == 400

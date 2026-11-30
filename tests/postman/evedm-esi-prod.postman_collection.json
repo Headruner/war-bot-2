@@ -1,0 +1,2113 @@
+{
+  "info": {
+    "_postman_id": "4775ba82-870c-48f6-821d-94801a5ec26b",
+    "name": "EVE Distance Meter · ESI checks (prod)",
+    "description": "Live checks against the production ESI (https://esi.evetech.net) for every endpoint EVE Distance Meter uses, written after tests/unit/test_sso_esi.py, test_wars.py, test_census.py, test_scout.py, test_notifications.py and test_alerts.py. Public requests need nothing; authenticated ones read their values from the Postman environment `EVEDM ESI (prod)`: client_id, client_secret, callback_url, scopes, auth_code (one-time), refresh_token, access_token.\n\nRun order: folder 0 (get tokens) -> 1 -> 2 -> 3. Run the folders in order with the Collection Runner; later requests reuse IDs found by earlier ones (war, killmail, alliance, structure).\n\nCost: negative tests (marked) each spend one of ESI's ~100 errors per minute; a full run uses about 6.\nNot covered: zKillboard R2Z2, EVE-Scout and EVE Ref feeds (not ESI).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// ESI asks every client for an identifying User-Agent and the app always sends X-Compatibility-Date.",
+          "if (pm.variables.replaceIn(pm.request.url.toString()).includes('evetech.net')) {",
+          "  pm.request.headers.upsert({ key: 'User-Agent', value: pm.variables.replaceIn(pm.variables.get('user_agent')) });",
+          "  pm.request.headers.upsert({ key: 'X-Compatibility-Date', value: pm.variables.get('compatibility_date') });",
+          "  pm.request.headers.upsert({ key: 'Accept', value: 'application/json' });",
+          "}",
+          "// Refresh the access token shortly before it expires (only for requests that use it).",
+          "const path = pm.request.url.getPath();",
+          "const needsToken = /^\\/(characters\\/[^/]+\\/(location|ship|online|notifications|assets|search)|universe\\/structures\\/[^/]+|ui\\/)/.test(path);",
+          "const exp = parseInt(pm.environment.get('access_token_expires_at') || '0', 10);",
+          "const rt = pm.environment.get('refresh_token'), cid = pm.environment.get('client_id'), sec = pm.environment.get('client_secret');",
+          "if (needsToken && rt && cid && sec && (!pm.environment.get('access_token') || Date.now() > exp)) {",
+          "  pm.sendRequest({",
+          "    url: pm.variables.get('sso_base') + '/v2/oauth/token', method: 'POST',",
+          "    header: { 'Authorization': 'Basic ' + btoa(cid + ':' + sec), 'Content-Type': 'application/x-www-form-urlencoded' },",
+          "    body: { mode: 'urlencoded', urlencoded: [{ key: 'grant_type', value: 'refresh_token' }, { key: 'refresh_token', value: rt }] }",
+          "  }, (err, res) => {",
+          "    if (err || res.code !== 200) { console.warn('Token refresh failed', err || res.text()); return; }",
+          "    const j = res.json();",
+          "    pm.environment.set('access_token', j.access_token);",
+          "    if (j.refresh_token) pm.environment.set('refresh_token', j.refresh_token);",
+          "    pm.environment.set('access_token_expires_at', String(Date.now() + (j.expires_in - 30) * 1000));",
+          "    try { const p = JSON.parse(atob(j.access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))); pm.environment.set('character_id', String(p.sub.split(':').pop())); pm.environment.set('token_scopes', [].concat(p.scp || []).join(' ')); } catch (e) {}",
+          "  });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "esi_base",
+      "value": "https://esi.evetech.net"
+    },
+    {
+      "key": "sso_base",
+      "value": "https://login.eveonline.com"
+    },
+    {
+      "key": "compatibility_date",
+      "value": "2025-09-30"
+    },
+    {
+      "key": "user_agent",
+      "value": "EVE-Distance-Meter-Postman/1.0 (EVE character ID {{operator_character_id}})"
+    },
+    {
+      "key": "operator_character_id",
+      "value": "196438470"
+    },
+    {
+      "key": "public_character_id",
+      "value": "196438470"
+    },
+    {
+      "key": "moon_id",
+      "value": ""
+    },
+    {
+      "key": "system_id",
+      "value": "30000142"
+    },
+    {
+      "key": "structure_search_term",
+      "value": " » "
+    },
+    {
+      "key": "waypoint_destination_id",
+      "value": "30000142"
+    },
+    {
+      "key": "jwks_uri",
+      "value": "https://login.eveonline.com/oauth/jwks"
+    },
+    {
+      "key": "war_id",
+      "value": ""
+    },
+    {
+      "key": "war_ids",
+      "value": "[]"
+    },
+    {
+      "key": "war_with_kills",
+      "value": ""
+    },
+    {
+      "key": "alliance_id",
+      "value": ""
+    },
+    {
+      "key": "corporation_id",
+      "value": ""
+    },
+    {
+      "key": "killmail_id",
+      "value": ""
+    },
+    {
+      "key": "killmail_hash",
+      "value": ""
+    },
+    {
+      "key": "group_id",
+      "value": ""
+    },
+    {
+      "key": "etag_types",
+      "value": ""
+    },
+    {
+      "key": "public_structure_id",
+      "value": ""
+    },
+    {
+      "key": "asset_structure_id",
+      "value": ""
+    },
+    {
+      "key": "search_structure_id",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0 · SSO (EVE login)",
+      "description": "Mirrors tests/unit/test_sso_esi.py. The only manual step is the browser login: open request 0.2 in a browser, approve, copy `code` from the redirect URL into the `auth_code` environment variable, then send 0.3. After that 0.4 refreshes the token and the collection pre-request script refreshes it automatically.",
+      "item": [
+        {
+          "name": "0.1 SSO metadata (public)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Issuer is login.eveonline.com', () => { const j = pm.response.json(); pm.expect(j.issuer).to.include('login.eveonline.com'); });",
+                  "pm.test('jwks_uri present', () => { const j = pm.response.json(); pm.expect(j.jwks_uri).to.be.a('string'); pm.collectionVariables.set('jwks_uri', j.jwks_uri); });",
+                  "pm.test('token endpoint is /v2/oauth/token', () => { const j = pm.response.json(); pm.expect(j.token_endpoint).to.include('/v2/oauth/token'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{sso_base}}/.well-known/oauth-authorization-server",
+              "host": [
+                "{{sso_base}}"
+              ],
+              "path": [
+                ".well-known",
+                "oauth-authorization-server"
+              ],
+              "query": []
+            },
+            "description": "The app reads jwks_uri from here (sso.py `_keys`).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "0.1b JWKS (public)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has signing keys', () => { const j = pm.response.json(); pm.expect(j.keys).to.be.an('array').that.is.not.empty; });",
+                  "pm.test('Every key has kid + kty (the app looks keys up by kid)', () => { const j = pm.response.json(); pm.expect(j.keys.every(k => k.kid && k.kty)).to.be.true; });",
+                  "pm.test('RS256 key published', () => { const j = pm.response.json(); pm.expect(j.keys.map(k => k.alg)).to.include('RS256'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{jwks_uri}}",
+              "host": [
+                "{{jwks_uri}}"
+              ]
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "0.2 Authorize URL (open in a browser)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Sending this in Postman only follows the redirect to the login page; the useful part is the URL.",
+                  "pm.test('Authorize endpoint answers (login page or redirect)', () => pm.expect(pm.response.code).to.be.oneOf([200, 302, 303]));",
+                  "console.log('Open in a browser: ' + pm.request.url.toString());"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{sso_base}}/v2/oauth/authorize?response_type=code&redirect_uri={{callback_url}}&client_id={{client_id}}&scope={{scopes}}&state={{$guid}}",
+              "host": [
+                "{{sso_base}}"
+              ],
+              "path": [
+                "v2",
+                "oauth",
+                "authorize"
+              ],
+              "query": [
+                {
+                  "key": "response_type",
+                  "value": "code"
+                },
+                {
+                  "key": "redirect_uri",
+                  "value": "{{callback_url}}"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{client_id}}"
+                },
+                {
+                  "key": "scope",
+                  "value": "{{scopes}}"
+                },
+                {
+                  "key": "state",
+                  "value": "{{$guid}}"
+                }
+              ]
+            },
+            "description": "Same parameters as `SsoClient.authorize_url`. Needs `client_id`, `callback_url` and `scopes`. Log in, approve, copy `code=` from the redirect URL into the `auth_code` environment variable.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "0.3 Exchange auth_code for tokens",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Bearer token with lifetime', () => { const j = pm.response.json(); pm.expect(j.token_type).to.eql('Bearer'); pm.expect(j.expires_in).to.be.above(0); });",
+                  "pm.test('Refresh token returned', () => { const j = pm.response.json(); pm.expect(j.refresh_token).to.be.a('string'); });",
+                  "const j = pm.response.json();",
+                  "pm.environment.set('access_token', j.access_token);",
+                  "pm.environment.set('refresh_token', j.refresh_token);",
+                  "pm.environment.set('access_token_expires_at', String(Date.now() + (j.expires_in - 30) * 1000));",
+                  "pm.environment.set('auth_code', '');",
+                  "// decode the JWT for the character id and scopes",
+                  "try {",
+                  "  const p = JSON.parse(atob(j.access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));",
+                  "  pm.environment.set('character_id', String(p.sub.split(':').pop()));",
+                  "  pm.environment.set('character_name', p.name || '');",
+                  "} catch (e) { console.warn('JWT decode failed', e); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "url": {
+              "raw": "{{sso_base}}/v2/oauth/token",
+              "host": [
+                "{{sso_base}}"
+              ],
+              "path": [
+                "v2",
+                "oauth",
+                "token"
+              ],
+              "query": []
+            },
+            "description": "Basic auth = client_id:client_secret (sso.py `_basic`). A code is single-use and valid for about a minute.",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "authorization_code"
+                },
+                {
+                  "key": "code",
+                  "value": "{{auth_code}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{client_id}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{client_secret}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "0.4 Refresh access token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('New access token', () => { const j = pm.response.json(); pm.expect(j.access_token).to.be.a('string'); });",
+                  "pm.environment.set('access_token', j.access_token);",
+                  "if (j.refresh_token) pm.environment.set('refresh_token', j.refresh_token);",
+                  "pm.environment.set('access_token_expires_at', String(Date.now() + (j.expires_in - 30) * 1000));",
+                  "try {",
+                  "  const p = JSON.parse(atob(j.access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));",
+                  "  pm.environment.set('character_id', String(p.sub.split(':').pop()));",
+                  "  pm.environment.set('token_scopes', [].concat(p.scp || []).join(' '));",
+                  "} catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "url": {
+              "raw": "{{sso_base}}/v2/oauth/token",
+              "host": [
+                "{{sso_base}}"
+              ],
+              "path": [
+                "v2",
+                "oauth",
+                "token"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "refresh_token"
+                },
+                {
+                  "key": "refresh_token",
+                  "value": "{{refresh_token}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{client_id}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{client_secret}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "0.5 Access-token JWT claims",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mirrors test_verify_*: issuer, audience (= our client_id), subject, expiry and the scopes the app needs.",
+                  "const tok = pm.environment.get('access_token');",
+                  "pm.test('access_token is set', () => pm.expect(tok, 'run 0.3 or 0.4 first').to.be.a('string').and.not.empty);",
+                  "const p = JSON.parse(atob(tok.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));",
+                  "const h = JSON.parse(atob(tok.split('.')[0].replace(/-/g,'+').replace(/_/g,'/')));",
+                  "pm.test('Header has kid and RS256/ES256', () => { pm.expect(h.kid).to.be.a('string'); pm.expect(h.alg).to.be.oneOf(['RS256','ES256']); });",
+                  "pm.test('Issuer is the EVE SSO', () => pm.expect(['https://login.eveonline.com','login.eveonline.com']).to.include(String(p.iss).replace(/\\/$/, '')));",
+                  "pm.test('Audience contains our client_id and EVE Online', () => { const a = [].concat(p.aud); pm.expect(a).to.include(pm.environment.get('client_id')); pm.expect(a).to.include('EVE Online'); });",
+                  "pm.test('sub is CHARACTER:EVE:<id>', () => pm.expect(p.sub).to.match(/^CHARACTER:EVE:\\d+$/));",
+                  "pm.test('Token is not expired', () => pm.expect(p.exp * 1000).to.be.above(Date.now()));",
+                  "const have = [].concat(p.scp || []);",
+                  "const required = ['esi-location.read_location.v1','esi-location.read_ship_type.v1','esi-location.read_online.v1','esi-characters.read_notifications.v1'];",
+                  "required.forEach(s => pm.test('Required scope ' + s, () => pm.expect(have).to.include(s)));",
+                  "const optional = ['esi-universe.read_structures.v1','esi-assets.read_assets.v1','esi-search.search_structures.v1','esi-ui.write_waypoint.v1'];",
+                  "pm.environment.set('token_scopes', have.join(' '));",
+                  "console.log('Optional scopes missing: ' + (optional.filter(s => !have.includes(s)).join(', ') || 'none'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{sso_base}}/.well-known/oauth-authorization-server",
+              "host": [
+                "{{sso_base}}"
+              ],
+              "path": [
+                ".well-known",
+                "oauth-authorization-server"
+              ],
+              "query": []
+            },
+            "description": "Local check of the stored token (re-reads the metadata only to have a request to attach the script to).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "0.6 Refresh with a wrong secret is rejected (negative)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('SSO refuses a wrong client secret (400/401)', () => pm.expect(pm.response.code).to.be.oneOf([400, 401]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "url": {
+              "raw": "{{sso_base}}/v2/oauth/token",
+              "host": [
+                "{{sso_base}}"
+              ],
+              "path": [
+                "v2",
+                "oauth",
+                "token"
+              ],
+              "query": []
+            },
+            "description": "test_wrong_client_secret_is_reported. Does not change stored tokens.",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "refresh_token"
+                },
+                {
+                  "key": "refresh_token",
+                  "value": "{{refresh_token}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{client_id}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "definitely-wrong",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "1 · ESI public (no token)",
+      "description": "Endpoints the app calls without authentication: war watcher, killmails, names, universe types/groups/moons, public structure list, public character info. Uses real IDs from live responses where possible.",
+      "item": [
+        {
+          "name": "1.1 Headers: X-Compatibility-Date + User-Agent are sent",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Request carried X-Compatibility-Date', () => pm.expect(pm.request.headers.get('X-Compatibility-Date')).to.eql(pm.variables.get('compatibility_date')));",
+                  "pm.test('Request carried a User-Agent naming the app', () => pm.expect(pm.request.headers.get('User-Agent')).to.include('EVE-Distance-Meter'));",
+                  "pm.test('type_id matches and group_id is a number (stored for 1.3)', () => { const j = pm.response.json(); pm.expect(j.type_id).to.eql(35841); pm.expect(j.group_id).to.be.a('number'); pm.collectionVariables.set('group_id', String(j.group_id)); });",
+                  "pm.test('Type 35841 is the Ansiblex Jump Gate', () => { const j = pm.response.json(); pm.expect(j.name).to.include('Ansiblex'); });",
+                  "pm.test('Has Expires or Cache-Control (the app caches by it)', () => {",
+                  "  pm.expect(pm.response.headers.has('Expires') || pm.response.headers.has('Cache-Control')).to.be.true;",
+                  "});",
+                  "pm.test('Has ETag (the app revalidates with If-None-Match)', () => pm.expect(pm.response.headers.has('ETag')).to.be.true);",
+                  "pm.collectionVariables.set('etag_types', pm.response.headers.get('ETag') || '');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/universe/types/35841",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "types",
+                "35841"
+              ],
+              "query": []
+            },
+            "description": "test_esi_sends_compatibility_date_and_user_agent + alerts.py `/universe/types/{id}`. Stores ETag for 1.2."
+          },
+          "response": []
+        },
+        {
+          "name": "1.2 ETag revalidation returns 304",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('304 Not Modified (ETag honoured) or 200 if the type changed', () => pm.expect(pm.response.code).to.be.oneOf([304, 200]));",
+                  "pm.test('304 responses have no body', () => { if (pm.response.code === 304) pm.expect(pm.response.text()).to.eql(''); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "If-None-Match",
+                "value": "{{etag_types}}"
+              }
+            ],
+            "url": {
+              "raw": "{{esi_base}}/universe/types/35841",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "types",
+                "35841"
+              ],
+              "query": []
+            },
+            "description": "test_esi_cache_then_etag_revalidation: second request sends If-None-Match. Postman may add its own conditional handling; the explicit header is what the app sends."
+          },
+          "response": []
+        },
+        {
+          "name": "1.3 Universe group",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Group contains type 35841', () => { const j = pm.response.json(); pm.expect(j.group_id).to.eql(parseInt(pm.collectionVariables.get('group_id'), 10)); pm.expect(j.types).to.be.an('array').that.includes(35841); });",
+                  "pm.test('Has category_id', () => { const j = pm.response.json(); pm.expect(j.category_id).to.be.a('number'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/universe/groups/{{group_id}}",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "groups",
+                "{{group_id}}"
+              ],
+              "query": []
+            },
+            "description": "alerts.py classification: type -> group -> structure?"
+          },
+          "response": []
+        },
+        {
+          "name": "1.4 Universe names (POST, with trailing slash, bare array)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Jita is a solar_system, The Forge a region', () => { const j = pm.response.json(); pm.expect(j).to.be.an('array').with.lengthOf(2); const by = Object.fromEntries(j.map(r => [r.id, r])); pm.expect(by[30000142].name).to.eql('Jita'); pm.expect(by[30000142].category).to.eql('solar_system'); pm.expect(by[10000002].category).to.eql('region'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{esi_base}}/universe/names/",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "names",
+                ""
+              ],
+              "query": []
+            },
+            "description": "WarEsi._resolve (test_esi_names_posts_bare_array_with_compatibility_date).",
+            "body": {
+              "mode": "raw",
+              "raw": "[30000142, 10000002]",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "1.5 Universe names (POST, no trailing slash)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Same answer without trailing slash (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('Jita resolved', () => { const j = pm.response.json(); pm.expect(j.map(r => r.name)).to.include('Jita'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{esi_base}}/universe/names",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "names"
+              ],
+              "query": []
+            },
+            "description": "EsiClient.names / names_categories use /universe/names.",
+            "body": {
+              "mode": "raw",
+              "raw": "[30000142]",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "1.6 Universe names: one invalid ID gives 404 (negative, costs 1 error)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('404 when any ID is invalid (the app then bisects the chunk)', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{esi_base}}/universe/names/",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "names",
+                ""
+              ],
+              "query": []
+            },
+            "description": "esi.names_categories bisects on 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "[30000142, 1]",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "1.7 Public structure list",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Array of integer structure IDs (>= 1e12)', () => { const j = pm.response.json(); pm.expect(j).to.be.an('array').that.is.not.empty; pm.expect(j.every(Number.isInteger)).to.be.true; pm.expect(Math.min.apply(null, j.slice(0, 500))).to.be.at.least(1e12 - 1); });",
+                  "pm.test('Stored first ID as public_structure_id', () => { const j = pm.response.json(); pm.collectionVariables.set('public_structure_id', String(j[0])); });",
+                  "pm.test('Has Expires or Cache-Control (the app caches by it)', () => {",
+                  "  pm.expect(pm.response.headers.has('Expires') || pm.response.headers.has('Cache-Control')).to.be.true;",
+                  "});",
+                  "pm.test('Has ETag (the app revalidates with If-None-Match)', () => pm.expect(pm.response.headers.has('ETag')).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/universe/structures/",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "structures",
+                ""
+              ],
+              "query": []
+            },
+            "description": "scout.py line 910 (`/universe/structures/` public list)."
+          },
+          "response": []
+        },
+        {
+          "name": "1.8 War list (newest first)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Array of war IDs (max 2000)', () => { const j = pm.response.json(); pm.expect(j).to.be.an('array').that.is.not.empty; pm.expect(j.length).to.be.at.most(2000); });",
+                  "pm.test('Descending order (as WarEsi.wars documents)', () => { const j = pm.response.json(); pm.expect(j[0]).to.be.at.least(j[j.length-1]); });",
+                  "pm.test('Stored newest war_id and 40 candidates', () => { const j = pm.response.json(); pm.collectionVariables.set('war_id', String(j[0])); pm.collectionVariables.set('war_ids', JSON.stringify(j.slice(0, 40))); });",
+                  "pm.test('Has Expires or Cache-Control (the app caches by it)', () => {",
+                  "  pm.expect(pm.response.headers.has('Expires') || pm.response.headers.has('Cache-Control')).to.be.true;",
+                  "});",
+                  "pm.test('Has ETag (the app revalidates with If-None-Match)', () => pm.expect(pm.response.headers.has('ETag')).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/wars/",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "wars",
+                ""
+              ],
+              "query": []
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "1.9 War list, paged with max_war_id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('No ID above max_war_id (census.py walks back this way)', () => { const j = pm.response.json(); pm.expect(j).to.be.an('array'); pm.expect(Math.max.apply(null, j)).to.be.at.most(parseInt(pm.collectionVariables.get('war_id'), 10)); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/wars/?max_war_id={{war_id}}",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "wars",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "max_war_id",
+                  "value": "{{war_id}}"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "1.10 War detail",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has the fields the watcher reads', () => { const j = pm.response.json(); pm.expect(j.id).to.eql(parseInt(pm.collectionVariables.get('war_id'), 10)); pm.expect(j).to.include.keys('aggressor','defender','declared','id','mutual','open_for_allies'); });",
+                  "pm.test('Both sides have an alliance or corporation', () => { const j = pm.response.json(); pm.expect(j.aggressor.alliance_id || j.aggressor.corporation_id).to.be.a('number'); pm.expect(j.defender.alliance_id || j.defender.corporation_id).to.be.a('number'); });",
+                  "pm.test('Stored an alliance_id / corporation_id for 1.12 to 1.14', () => { const j = pm.response.json(); const a = j.defender.alliance_id || j.aggressor.alliance_id; if (a) pm.collectionVariables.set('alliance_id', String(a)); const c = j.defender.corporation_id || j.aggressor.corporation_id; if (c) pm.collectionVariables.set('corporation_id', String(c)); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/wars/{{war_id}}/",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "wars",
+                "{{war_id}}",
+                ""
+              ],
+              "query": []
+            },
+            "description": "test_structures_give_rankable_systems, WarEsi.war. Note: `declared` is checked by the stale-war rule (WAR-03)."
+          },
+          "response": []
+        },
+        {
+          "name": "1.11 War killmail refs (scans recent wars for one with kills)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Walk the 40 newest wars (max 12 requests) until one has killmails; fall back to the newest.",
+                  "const ids = JSON.parse(pm.collectionVariables.get('war_ids') || '[]');",
+                  "pm.collectionVariables.set('war_with_kills', ids.length ? String(ids[0]) : pm.collectionVariables.get('war_id'));",
+                  "let i = 0;",
+                  "const base = pm.variables.get('esi_base');",
+                  "const hdr = { 'X-Compatibility-Date': pm.variables.get('compatibility_date'), 'User-Agent': pm.variables.get('user_agent'), 'Accept': 'application/json' };",
+                  "function next() {",
+                  "  if (i >= Math.min(ids.length, 12)) return;",
+                  "  const id = ids[i++];",
+                  "  pm.sendRequest({ url: base + '/wars/' + id + '/killmails/?page=1', method: 'GET', header: hdr }, (err, res) => {",
+                  "    if (!err && res.code === 200 && res.json().length) { pm.collectionVariables.set('war_with_kills', String(id)); return; }",
+                  "    next();",
+                  "  });",
+                  "}",
+                  "next();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Array of refs (page size 2000)', () => { const j = pm.response.json(); pm.expect(j).to.be.an('array'); pm.expect(j.length).to.be.at.most(2000); });",
+                  "pm.test('Refs have killmail_id + killmail_hash; first stored for 1.15', () => { const j = pm.response.json(); if (j.length) { pm.expect(j[0]).to.have.keys('killmail_id','killmail_hash'); pm.collectionVariables.set('killmail_id', String(j[0].killmail_id)); pm.collectionVariables.set('killmail_hash', j[0].killmail_hash); } });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/wars/{{war_with_kills}}/killmails/?page=1",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "wars",
+                "{{war_with_kills}}",
+                "killmails",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "WarEsi.killmails. The pre-request script looks for a war that already has killmails (new wars often have none)."
+          },
+          "response": []
+        },
+        {
+          "name": "1.12 Alliance",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('alliance_id')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Name, ticker, creator corporation', () => { const j = pm.response.json(); pm.expect(j.name).to.be.a('string'); pm.expect(j.ticker).to.be.a('string'); pm.expect(j.creator_corporation_id).to.be.a('number'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/alliances/{{alliance_id}}/",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "alliances",
+                "{{alliance_id}}",
+                ""
+              ],
+              "query": []
+            },
+            "description": "WarEsi.alliance. Skipped when the war has no alliance on either side."
+          },
+          "response": []
+        },
+        {
+          "name": "1.13 Alliance corporations",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('alliance_id')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Array of corporation IDs', () => { const j = pm.response.json(); pm.expect(j).to.be.an('array').that.is.not.empty; pm.expect(j.every(Number.isInteger)).to.be.true; });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/alliances/{{alliance_id}}/corporations/",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "alliances",
+                "{{alliance_id}}",
+                "corporations",
+                ""
+              ],
+              "query": []
+            },
+            "description": "WarEsi.alliance_corporations (public structures of an alliance's corporations)."
+          },
+          "response": []
+        },
+        {
+          "name": "1.14 Corporation",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('corporation_id')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Name and member_count', () => { const j = pm.response.json(); pm.expect(j.name).to.be.a('string'); pm.expect(j.member_count).to.be.a('number'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/corporations/{{corporation_id}}/",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "corporations",
+                "{{corporation_id}}",
+                ""
+              ],
+              "query": []
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "1.15 Killmail",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('killmail_id')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Victim, attackers, system and time (alerts.py `_classify` inputs)', () => { const j = pm.response.json(); pm.expect(j.solar_system_id).to.be.a('number'); pm.expect(j.killmail_time).to.be.a('string'); pm.expect(j.victim).to.be.an('object'); pm.expect(j.attackers).to.be.an('array'); });",
+                  "pm.test('victim.ship_type_id', () => { const j = pm.response.json(); pm.expect(j.victim.ship_type_id).to.be.a('number'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/killmails/{{killmail_id}}/{{killmail_hash}}/",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "killmails",
+                "{{killmail_id}}",
+                "{{killmail_hash}}",
+                ""
+              ],
+              "query": []
+            },
+            "description": "alerts.py / notifications.py read the body by id + hash. Skipped when no war with kills was found in 1.11."
+          },
+          "response": []
+        },
+        {
+          "name": "1.15b Solar system (moons for 1.16)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Jita, with security status', () => { const j = pm.response.json(); pm.expect(j.system_id).to.eql(30000142); pm.expect(j.name).to.eql('Jita'); pm.expect(j.security_status).to.be.within(-1, 1); });",
+                  "pm.test('Constellation and planets', () => { const j = pm.response.json(); pm.expect(j.constellation_id).to.be.a('number'); pm.expect(j.planets).to.be.an('array').that.is.not.empty; });",
+                  "{ const m = [].concat.apply([], (pm.response.json().planets || []).map(p => p.moons || [])); if (m.length) pm.collectionVariables.set('moon_id', String(m[0])); console.log('moon_id = ' + (m[0] || 'none')); }",
+                  "pm.test('Has Expires or Cache-Control (the app caches by it)', () => {",
+                  "  pm.expect(pm.response.headers.has('Expires') || pm.response.headers.has('Cache-Control')).to.be.true;",
+                  "});",
+                  "pm.test('Has ETag (the app revalidates with If-None-Match)', () => pm.expect(pm.response.headers.has('ETag')).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/universe/systems/{{system_id}}",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "systems",
+                "{{system_id}}"
+              ],
+              "query": []
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "1.16 Moon",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('moon_id')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has system_id and position', () => { const j = pm.response.json(); pm.expect(j.moon_id).to.eql(parseInt(pm.variables.get('moon_id'), 10)); pm.expect(j.system_id).to.be.a('number'); pm.expect(j.position).to.have.keys('x','y','z'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/universe/moons/{{moon_id}}",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "moons",
+                "{{moon_id}}"
+              ],
+              "query": []
+            },
+            "description": "notifications.py line 292 (moon notifications). moon_id comes from 1.15b (first moon found in the system)."
+          },
+          "response": []
+        },
+        {
+          "name": "1.17 Character public info",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Name and corporation_id', () => { const j = pm.response.json(); pm.expect(j.name).to.be.a('string'); pm.expect(j.corporation_id).to.be.a('number'); });",
+                  "pm.test('alliance_id is a number when present (access.py alliance gate)', () => { const j = pm.response.json(); if ('alliance_id' in j) pm.expect(j.alliance_id).to.be.a('number'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/characters/{{public_character_id}}",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "characters",
+                "{{public_character_id}}"
+              ],
+              "query": []
+            },
+            "description": "access.py reads the alliance of a character from this public endpoint. Default id is the operator in the User-Agent."
+          },
+          "response": []
+        },
+        {
+          "name": "1.18 Unknown type returns 404 (negative, costs 1 error)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('404 for an unknown type', () => pm.response.to.have.status(404));",
+                  "pm.test('Body carries an `error` string (EsiError detail)', () => { const j = pm.response.json(); pm.expect(j.error).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/universe/types/999999999",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "types",
+                "999999999"
+              ],
+              "query": []
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "1.19 Route is not versioned (/latest/ not required)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Informational: the app calls paths WITHOUT /latest and relies on X-Compatibility-Date.",
+                  "pm.test('Legacy /latest/ path still answers (200) or has been retired (404/410)', () => pm.expect(pm.response.code).to.be.oneOf([200, 301, 308, 404, 410]));",
+                  "console.log('legacy /latest/ status: ' + pm.response.code);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/latest/universe/types/35841",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "latest",
+                "universe",
+                "types",
+                "35841"
+              ],
+              "query": []
+            },
+            "description": "Early warning if CCP retires legacy routes (not used by the app)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2 · ESI authenticated (read, uses access_token)",
+      "description": "Calls that need the character's token. `character_id` and `access_token` come from folder 0. A request is skipped when the stored token's scope list shows the scope is missing.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{access_token}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "2.1 Token without Authorization is rejected (negative, costs 1 error)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('access_token') || !pm.environment.get('character_id')) {",
+                  "  console.warn('No access_token / character_id: run folder 0 first'); pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('401 without a token', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/characters/{{character_id}}/location",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "characters",
+                "{{character_id}}",
+                "location"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "2.2 Garbage token is rejected (negative, costs 1 error)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('access_token') || !pm.environment.get('character_id')) {",
+                  "  console.warn('No access_token / character_id: run folder 0 first'); pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('401/403 for a bad token', () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/characters/{{character_id}}/location",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "characters",
+                "{{character_id}}",
+                "location"
+              ],
+              "query": []
+            },
+            "description": "",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "not.a.token",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "2.3 Character location",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('access_token') || !pm.environment.get('character_id')) {",
+                  "  console.warn('No access_token / character_id: run folder 0 first'); pm.execution.skipRequest();",
+                  "}",
+                  "const sc = (pm.environment.get('token_scopes') || '').split(' ');",
+                  "if (sc.length > 1 && !sc.includes('esi-location.read_location.v1')) { console.warn('Token lacks esi-location.read_location.v1: skipped'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('solar_system_id (ranking origin)', () => { const j = pm.response.json(); pm.expect(j.solar_system_id).to.be.a('number'); });",
+                  "console.log('Rate-limit group: ' + (pm.response.headers.get('X-Ratelimit-Group') || 'none') + ', remaining: ' + (pm.response.headers.get('X-Ratelimit-Remaining') || 'n/a'));",
+                  "pm.test('Has Expires or Cache-Control (the app caches by it)', () => {",
+                  "  pm.expect(pm.response.headers.has('Expires') || pm.response.headers.has('Cache-Control')).to.be.true;",
+                  "});",
+                  "pm.test('Has ETag (the app revalidates with If-None-Match)', () => pm.expect(pm.response.headers.has('ETag')).to.be.true);",
+                  "pm.test('Cached ~5 s (Expires within 60 s of Date)', () => { const e = Date.parse(pm.response.headers.get('Expires')), d = Date.parse(pm.response.headers.get('Date')); pm.expect(e - d).to.be.within(0, 60000); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/characters/{{character_id}}/location",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "characters",
+                "{{character_id}}",
+                "location"
+              ],
+              "query": []
+            },
+            "description": "character_state(): location. Fails with 404 'Character location not found' only for characters without location data."
+          },
+          "response": []
+        },
+        {
+          "name": "2.4 Character ship",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('access_token') || !pm.environment.get('character_id')) {",
+                  "  console.warn('No access_token / character_id: run folder 0 first'); pm.execution.skipRequest();",
+                  "}",
+                  "const sc = (pm.environment.get('token_scopes') || '').split(' ');",
+                  "if (sc.length > 1 && !sc.includes('esi-location.read_ship_type.v1')) { console.warn('Token lacks esi-location.read_ship_type.v1: skipped'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('ship_type_id + ship_name', () => { const j = pm.response.json(); pm.expect(j.ship_type_id).to.be.a('number'); pm.expect(j.ship_name).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/characters/{{character_id}}/ship",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "characters",
+                "{{character_id}}",
+                "ship"
+              ],
+              "query": []
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "2.5 Character online",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('access_token') || !pm.environment.get('character_id')) {",
+                  "  console.warn('No access_token / character_id: run folder 0 first'); pm.execution.skipRequest();",
+                  "}",
+                  "const sc = (pm.environment.get('token_scopes') || '').split(' ');",
+                  "if (sc.length > 1 && !sc.includes('esi-location.read_online.v1')) { console.warn('Token lacks esi-location.read_online.v1: skipped'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('online flag', () => { const j = pm.response.json(); pm.expect(j.online).to.be.a('boolean'); });",
+                  "pm.test('(info) offline note', () => { const j = pm.response.json(); if (!j.online) console.log('Character offline: waypoint test 3.1 will answer 404'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/characters/{{character_id}}/online",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "characters",
+                "{{character_id}}",
+                "online"
+              ],
+              "query": []
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "2.6 Notifications",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('access_token') || !pm.environment.get('character_id')) {",
+                  "  console.warn('No access_token / character_id: run folder 0 first'); pm.execution.skipRequest();",
+                  "}",
+                  "const sc = (pm.environment.get('token_scopes') || '').split(' ');",
+                  "if (sc.length > 1 && !sc.includes('esi-characters.read_notifications.v1')) { console.warn('Token lacks esi-characters.read_notifications.v1: skipped'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Array, up to 500 entries (notifications.py note)', () => { const j = pm.response.json(); pm.expect(j).to.be.an('array'); pm.expect(j.length).to.be.at.most(500); });",
+                  "pm.test('Entries carry id, type, sender, timestamp (+ YAML text)', () => { const j = pm.response.json(); if (j.length) { pm.expect(j[0]).to.include.keys('notification_id','type','sender_id','timestamp'); pm.expect(j[0].text === undefined || typeof j[0].text === 'string').to.be.true; } });",
+                  "pm.test('Cache window at most ~600 s (Expires - Date between 0 and 700 s)', () => { const e = Date.parse(pm.response.headers.get('Expires')), d = Date.parse(pm.response.headers.get('Date')); pm.expect(e - d).to.be.within(0, 700000); });",
+                  "pm.test('Has Expires or Cache-Control (the app caches by it)', () => {",
+                  "  pm.expect(pm.response.headers.has('Expires') || pm.response.headers.has('Cache-Control')).to.be.true;",
+                  "});",
+                  "pm.test('Has ETag (the app revalidates with If-None-Match)', () => pm.expect(pm.response.headers.has('ETag')).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/characters/{{character_id}}/notifications",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "characters",
+                "{{character_id}}",
+                "notifications"
+              ],
+              "query": []
+            },
+            "description": "notifications.py: ESI caches per character for 600 s; the poller follows `Expires - Date`."
+          },
+          "response": []
+        },
+        {
+          "name": "2.7 Assets (page 1) and X-Pages",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('access_token') || !pm.environment.get('character_id')) {",
+                  "  console.warn('No access_token / character_id: run folder 0 first'); pm.execution.skipRequest();",
+                  "}",
+                  "const sc = (pm.environment.get('token_scopes') || '').split(' ');",
+                  "if (sc.length > 1 && !sc.includes('esi-assets.read_assets.v1')) { console.warn('Token lacks esi-assets.read_assets.v1: skipped'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('X-Pages header is a positive integer (iter_pages)', () => pm.expect(parseInt(pm.response.headers.get('X-Pages'), 10)).to.be.at.least(1));",
+                  "pm.test('Rows carry the fields the scout groups on', () => { const j = pm.response.json(); pm.expect(j).to.be.an('array'); if (j.length) pm.expect(j[0]).to.include.keys('item_id','location_id','location_flag','location_type','type_id'); });",
+                  "{ const hi = pm.response.json().filter(r => r.location_id >= 1e12).map(r => r.location_id); if (hi.length) pm.collectionVariables.set('asset_structure_id', String(hi[0])); console.log('structure-like location for 2.9: ' + (hi[0] || 'none')); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/characters/{{character_id}}/assets?page=1",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "characters",
+                "{{character_id}}",
+                "assets"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "scout.py reads `/characters/{id}/assets?page=N` until X-Pages. Page 1 only here."
+          },
+          "response": []
+        },
+        {
+          "name": "2.8 Structure search (Ansiblex » names)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('access_token') || !pm.environment.get('character_id')) {",
+                  "  console.warn('No access_token / character_id: run folder 0 first'); pm.execution.skipRequest();",
+                  "}",
+                  "const sc = (pm.environment.get('token_scopes') || '').split(' ');",
+                  "if (sc.length > 1 && !sc.includes('esi-search.search_structures.v1')) { console.warn('Token lacks esi-search.search_structures.v1: skipped'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('`structure` is an array of IDs (or the key is absent)', () => { const j = pm.response.json(); pm.expect(j).to.be.an('object'); if (j.structure) { pm.expect(j.structure.every(Number.isInteger)).to.be.true; pm.collectionVariables.set('search_structure_id', String(j.structure[0])); } else { console.log('No structure matches for the term'); } });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/characters/{{character_id}}/search/?categories=structure&search={{structure_search_term}}&strict=false",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "characters",
+                "{{character_id}}",
+                "search",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "categories",
+                  "value": "structure"
+                },
+                {
+                  "key": "search",
+                  "value": "{{structure_search_term}}"
+                },
+                {
+                  "key": "strict",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": "esi.search_structure_ids. ESI matches the START of a name or word and needs 3+ characters; the app searches ' » ' for Ansiblex gates."
+          },
+          "response": []
+        },
+        {
+          "name": "2.9 Structure detail (from assets or search)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('access_token') || !pm.environment.get('character_id')) {",
+                  "  console.warn('No access_token / character_id: run folder 0 first'); pm.execution.skipRequest();",
+                  "}",
+                  "const sc = (pm.environment.get('token_scopes') || '').split(' ');",
+                  "if (sc.length > 1 && !sc.includes('esi-universe.read_structures.v1')) { console.warn('Token lacks esi-universe.read_structures.v1: skipped'); pm.execution.skipRequest(); }",
+                  "// priority: explicit variable, then search hit, then an asset location, then the public list",
+                  "const v = pm.environment.get('structure_id') || pm.collectionVariables.get('search_structure_id') || pm.collectionVariables.get('asset_structure_id') || pm.collectionVariables.get('public_structure_id');",
+                  "pm.variables.set('structure_to_read', v);",
+                  "if (!v) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('200 readable, or 403 forbidden (the scout keeps a 403 as no_access), or 404 gone', () => pm.expect(pm.response.code).to.be.oneOf([200, 403, 404]));",
+                  "if (pm.response.code === 200) {",
+                  "pm.test('name, owner_id, solar_system_id (scout._store)', () => { const j = pm.response.json(); pm.expect(j.name).to.be.a('string'); pm.expect(j.solar_system_id).to.be.a('number'); pm.expect(j.owner_id).to.be.a('number'); if (j.type_id) pm.expect(j.type_id).to.be.a('number'); });",
+                  "pm.test('position', () => { const j = pm.response.json(); pm.expect(j.position).to.have.keys('x','y','z'); });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/universe/structures/{{structure_to_read}}",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "structures",
+                "{{structure_to_read}}"
+              ],
+              "query": []
+            },
+            "description": "scout.py / ansiblex.py. A 403 here costs one error and is normal for structures the character cannot dock at."
+          },
+          "response": []
+        },
+        {
+          "name": "2.10 Public-list structure with token (resolve unknown)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('access_token') || !pm.environment.get('character_id')) {",
+                  "  console.warn('No access_token / character_id: run folder 0 first'); pm.execution.skipRequest();",
+                  "}",
+                  "const sc = (pm.environment.get('token_scopes') || '').split(' ');",
+                  "if (sc.length > 1 && !sc.includes('esi-universe.read_structures.v1')) { console.warn('Token lacks esi-universe.read_structures.v1: skipped'); pm.execution.skipRequest(); }",
+                  "if (!pm.collectionVariables.get('public_structure_id')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('200 / 403 / 404 (STR-10: 200 stores, 403 keeps unresolved, 404 marks gone)', () => pm.expect(pm.response.code).to.be.oneOf([200, 403, 404]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/universe/structures/{{public_structure_id}}",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "universe",
+                "structures",
+                "{{public_structure_id}}"
+              ],
+              "query": []
+            },
+            "description": "Run 1.7 first. Most public-list structures answer 403 to an unrelated character."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3 · ESI write (changes game state)",
+      "description": "Sets an autopilot waypoint in the EVE client of an ONLINE character. Not part of a default full run: it is in its own folder; remove the folder from the run selection if you do not want it.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{access_token}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "3.1 Set autopilot waypoint",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('access_token') || !pm.environment.get('character_id')) {",
+                  "  console.warn('No access_token / character_id: run folder 0 first'); pm.execution.skipRequest();",
+                  "}",
+                  "const sc = (pm.environment.get('token_scopes') || '').split(' ');",
+                  "if (sc.length > 1 && !sc.includes('esi-ui.write_waypoint.v1')) { console.warn('Token lacks esi-ui.write_waypoint.v1: skipped'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responds in under 5 s', () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+                  "pm.test('No error-limit / rate-limit rejection (not 420 / 429)', () => pm.expect(pm.response.code).to.not.be.oneOf([420, 429]));",
+                  "const lim = pm.response.headers.get('X-Esi-Error-Limit-Remain');",
+                  "if (lim !== null) { pm.test('Error-limit headroom > 10 (' + lim + ' left)', () => pm.expect(parseInt(lim, 10)).to.be.above(10)); }",
+                  "",
+                  "pm.test('204 set, or 404 (character offline / client not running)', () => pm.expect(pm.response.code).to.be.oneOf([204, 404]));",
+                  "pm.test('No body on 204', () => { if (pm.response.code === 204) pm.expect(pm.response.text()).to.eql(''); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{esi_base}}/ui/autopilot/waypoint?add_to_beginning=false&clear_other_waypoints=false&destination_id={{waypoint_destination_id}}",
+              "host": [
+                "{{esi_base}}"
+              ],
+              "path": [
+                "ui",
+                "autopilot",
+                "waypoint"
+              ],
+              "query": [
+                {
+                  "key": "add_to_beginning",
+                  "value": "false"
+                },
+                {
+                  "key": "clear_other_waypoints",
+                  "value": "false"
+                },
+                {
+                  "key": "destination_id",
+                  "value": "{{waypoint_destination_id}}"
+                }
+              ]
+            },
+            "description": "esi.post_auth, web/app.py set_destination. The app sends clear_other_waypoints=true; this test keeps your route (false). destination_id: system or structure ID, default Jita (30000142)."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

@@ -1019,17 +1019,21 @@ def create_app(settings: Settings, wars_settings: WarsSettings | None = None) ->
         region: int | None = None,
         corporation: int | None = None,
         alliance: int | None = None,
+        types: str = "both",
     ) -> JSONResponse:
-        """Unanchoring notifications per weekday and hour (EVE time) for each given scope over the period (1m, 3m, 1y,
-        all). The scopes are separate answers, not one combined filter."""
+        """Unanchoring and asset safety notifications per weekday and hour (EVE time) for each given scope over the
+        period (1m, 3m, 1y, all); ``types`` limits them to one notification type. The scopes are separate answers,
+        not one combined filter."""
         svc = svc_of(request)
         await notifications_of(request, owner(request))
         if period not in unanchor.PERIODS:
             raise HTTPException(status_code=400, detail="period must be 1m, 3m, 1y or all")
+        if types not in unanchor.KINDS:
+            raise HTTPException(status_code=400, detail="types must be both, unanchoring or safety")
         given = {"system": system, "region": region, "corporation": corporation, "alliance": alliance}
         scopes = {k: v for k, v in given.items() if v}
         names = entity_names(svc, [v for k, v in scopes.items() if k in ("corporation", "alliance")])
-        return JSONResponse(unanchor.stats(svc.db, svc.graph, period, scopes, names))
+        return JSONResponse(unanchor.stats(svc.db, svc.graph, period, scopes, names, kind=types))
 
     # ------------------------------------------------------------------ API: static roster (UC-12)
     def roster_of(request: Request) -> RosterService:
